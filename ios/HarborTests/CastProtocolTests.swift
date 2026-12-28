@@ -392,6 +392,20 @@ final class CastProtocolTests: XCTestCase {
         XCTAssertEqual(urls.last, "http://192.168.1.60:7677/dmr")
     }
 
+    func testSSDPLocationMustPointBackAtTheSender() {
+        let reply = "HTTP/1.1 200 OK\r\nCache-Control: max-age=1800\r\nLocation: http://192.168.1.60:9197/dmr\r\nST: x\r\n\r\n"
+        XCTAssertEqual(CastDLNADiscovery.location(in: reply, from: "192.168.1.60"), "http://192.168.1.60:9197/dmr")
+        XCTAssertNil(CastDLNADiscovery.location(in: reply, from: "192.168.1.61"))
+        XCTAssertNil(CastDLNADiscovery.location(in: "HTTP/1.1 200 OK\r\nST: x\r\n\r\n", from: "192.168.1.60"))
+    }
+
+    func testMimeTypeFollowsTheFileSoTheOriginalIsPlayed() {
+        XCTAssertEqual(CastDLNA.mimeType(url: "https://cdn.example.com/a.MKV?token=1", vendor: .samsung), "video/x-mkv")
+        XCTAssertEqual(CastDLNA.mimeType(url: "https://cdn.example.com/a.mkv", vendor: .lgWebos), "video/x-matroska")
+        XCTAssertEqual(CastDLNA.mimeType(url: "https://cdn.example.com/a.mp4", vendor: .other), "video/mp4")
+        XCTAssertNil(CastDLNA.mimeType(url: "https://cdn.example.com/play/123", vendor: .other))
+    }
+
     func testTrackDurationIsReadOnlyWhenReported() {
         XCTAssertEqual(CastDLNA.parseTrackDuration("<TrackDuration>0:03:20</TrackDuration>"), 200)
         XCTAssertNil(CastDLNA.parseTrackDuration("<TrackDuration>NOT_IMPLEMENTED</TrackDuration>"))

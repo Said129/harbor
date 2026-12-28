@@ -4,7 +4,7 @@ import Network
 
 /// Finds Roku candidates on iOS, where SSDP multicast needs an entitlement Harbor does not have.
 /// Two sources feed one ECP probe: a Bonjour browse for the service types in Info.plist, and a unicast
-/// probe of the device's own /24 on port 8060. DLNA renderers are not discovered; they are added by description URL.
+/// probe of the device's own /24 on port 8060. DLNA renderers are found by `CastDLNADiscovery`.
 enum CastDiscovery {
     /// Bonjour types to browse. Each must also appear in Info.plist `NSBonjourServices`. Unverified on hardware.
     static let bonjourServiceTypes = ["_roku-rcp._tcp"]
@@ -151,7 +151,7 @@ private final class CastBonjourSession: @unchecked Sendable {
     }
 
     private static func ipv4(_ host: NWEndpoint.Host) -> String? {
-        if case let .ipv4(address) = host { return "\(address)" }
+        if case let .ipv4(address) = host { return "\(address)".components(separatedBy: "%").first }
         return nil
     }
 

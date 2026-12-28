@@ -2,7 +2,7 @@ import SwiftUI
 import CoreText
 
 enum HarborSection: String, CaseIterable, Identifiable {
-    case home, discover, catalogs, movies, shows, anime, live, sports, manga, ebook, music, vod, calendar, library, collections, downloads, search, addons, settings
+    case home, discover, catalogs, movies, shows, anime, manga, ebook, music, calendar, library, collections, downloads, search, addons, settings
     var id: String { rawValue }
     var title: String { DesktopInterfaceText.value(sourceTitle) }
     private var sourceTitle: String {
@@ -13,12 +13,9 @@ enum HarborSection: String, CaseIterable, Identifiable {
         case .movies: "Películas"
         case .shows: "Series"
         case .anime: "Anime"
-        case .live: "Live TV"
-        case .sports: "Sports"
         case .manga: "Manga"
         case .ebook: "eBook"
         case .music: "Música"
-        case .vod: "VOD"
         case .calendar: "Calendario"
         case .library: "Mi biblioteca"
         case .collections: "Colecciones"
@@ -36,12 +33,9 @@ enum HarborSection: String, CaseIterable, Identifiable {
         case .movies: "movies"
         case .shows: "tv"
         case .anime: "anime"
-        case .live: "livetv"
-        case .sports: "sports"
         case .manga: "manga"
         case .ebook: "ebook"
         case .music: "music"
-        case .vod: "playlist"
         case .calendar: "calendar"
         case .library: "library"
         case .collections: "collections"
@@ -197,12 +191,9 @@ struct HarborShell: View {
         case .movies: ContentPageView(app: app, kind: "movie", title: section.title).id(app.accountOperationScope)
         case .shows: ContentPageView(app: app, kind: "series", title: section.title).id(app.accountOperationScope)
         case .anime: ContentPageView(app: app, kind: "anime", title: section.title).id(app.accountOperationScope)
-        case .live: LiveTVView(app: app).id(app.accountOperationScope)
-        case .sports: SportsView(app: app).id(app.accountOperationScope)
         case .manga: MangaView(app: app).id(app.accountOperationScope)
         case .ebook: EBooksView(app: app).id(app.accountOperationScope)
         case .music: MusicView(app: app).id(app.accountOperationScope)
-        case .vod: VODView(app: app).id(app.accountOperationScope)
         case .calendar: CalendarView(app: app).id(app.accountOperationScope)
         case .library: LibraryView(app: app).id(app.accountOperationScope)
         case .collections: CollectionsView(app: app)

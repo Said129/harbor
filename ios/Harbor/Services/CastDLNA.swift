@@ -166,6 +166,21 @@ enum CastDLNA {
         }
     }
 
+    /// The MIME type that matches the file's extension. Samsung TVs name Matroska differently.
+    static func mimeType(url: String, vendor: DLNAVendor) -> String? {
+        guard let path = URL(string: url)?.path else { return nil }
+        switch (path as NSString).pathExtension.lowercased() {
+        case "mp4", "m4v": return "video/mp4"
+        case "mkv": return vendor == .samsung ? "video/x-mkv" : "video/x-matroska"
+        case "mov": return "video/quicktime"
+        case "webm": return "video/webm"
+        case "avi": return "video/x-msvideo"
+        case "ts", "m2ts": return "video/mp2t"
+        case "m3u8": return "application/vnd.apple.mpegurl"
+        default: return nil
+        }
+    }
+
     /// Desktop's `build_didl`: the DIDL-Lite item with the vendor's profile and namespace additions.
     static func buildDIDL(url: String, title: String, mime: String, isLive: Bool, vendor: DLNAVendor) -> String {
         let audio = mime.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("audio/")

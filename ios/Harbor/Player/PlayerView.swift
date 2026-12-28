@@ -103,6 +103,8 @@ struct PlayerView: View {
     @State private var offsetShown: Double?
     @State private var offsetTask: Task<Void, Never>?
     @State private var unlockVisible = false
+    @State private var casting = CastController()
+    @State private var showCasting = false
     @State private var unlockTask: Task<Void, Never>?
     @Bindable private var preferences = PlaybackPreferences.shared
     @AppStorage("mpvHwdec") private var hardwareDecoding = HardwareDecoding.auto
@@ -489,8 +491,12 @@ struct PlayerView: View {
     private func withTrackers<V: View>(_ content: V) -> AnyView { AnyView(trackersLayer(content)) }
     private func withStateObservers<V: View>(_ content: V) -> AnyView { AnyView(stateObserversLayer(content)) }
 
+    private func withCasting<V: View>(_ content: V) -> AnyView {
+        AnyView(content.modifier(PlayerCasting(controller: casting, presenting: $showCasting, state: state, session: session, title: session.media?.name ?? "", dismissed: { restartHideTimer() })))
+    }
+
     private func withLifecycle<V: View>(_ content: V) -> some View {
-        withStateObservers(withTrackers(withAddonSubtitles(withSkipIntro(content.background { PlayerOrientationAnchor().allowsHitTesting(false) }))))
+        withCasting(withStateObservers(withTrackers(withAddonSubtitles(withSkipIntro(content.background { PlayerOrientationAnchor().allowsHitTesting(false) })))))
         .task(id: autoAdvanceReady) {
             guard autoAdvanceReady, let next = adjacent.next else { return }
             // Desktop's check-in: after several episodes in a row with no input, ask before the next one.
@@ -534,7 +540,7 @@ struct PlayerView: View {
     }
 
     private var canAutoHide: Bool {
-        !resumePending && controlsVisible && preferences.options.autoHideControls && state.loaded && !state.paused && !state.buffering && !state.ended && state.error == nil && !editingSeek && !state.choosingAudioRoute && !state.pictureInPictureChanging && settingsPage == nil && !showEpisodes && !episodeChanging && !sourceChanging && !retrying && !state.restarting && !voiceOver && scenePhase == .active
+        !resumePending && controlsVisible && preferences.options.autoHideControls && state.loaded && !state.paused && !state.buffering && !state.ended && state.error == nil && !editingSeek && !state.choosingAudioRoute && !state.pictureInPictureChanging && settingsPage == nil && !showEpisodes && !showCasting && !episodeChanging && !sourceChanging && !retrying && !state.restarting && !voiceOver && scenePhase == .active
     }
     private var episodeNavigationIdentity: [String] { episodeOrder?.sections.flatMap(\.episodes).map(\.routingKey) ?? (media?.videos ?? []).map(\.routingKey) }
     private func updateAdjacentEpisodes() {
@@ -698,7 +704,7 @@ struct PlayerView: View {
                 }
             }.accessibilityLabel("Velocidad").accessibilityValue(sleepTimer.badge() ?? "\(state.speed.formatted())×").frame(minWidth: 44, minHeight: 44)
             AudioRoutePicker(state: state)
-            CastButton(state: state, session: session)
+            CastButton(controller: casting, session: session) { showCasting = true }
             if state.pictureInPictureSupported {
                 Button { state.controller?.togglePictureInPicture(); restartHideTimer() } label: {
                     PlayerGlyph(name: "pip", size: 22).frame(width: 44, height: 44)

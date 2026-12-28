@@ -116,7 +116,7 @@ private final class CastChromecastBrowse: @unchecked Sendable {
     }
 
     private static func ipv4(_ host: NWEndpoint.Host) -> String? {
-        if case let .ipv4(address) = host { return "\(address)" }
+        if case let .ipv4(address) = host { return "\(address)".components(separatedBy: "%").first }
         return nil
     }
 

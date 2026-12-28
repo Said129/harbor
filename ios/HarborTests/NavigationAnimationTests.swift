@@ -22,8 +22,6 @@ import XCTest
             XCTAssertGreaterThan(animation.framerate, 0)
         }
         XCTAssertNil(DesktopNavigationAnimation.resource(for: .search))
-        XCTAssertEqual(DesktopNavigationAnimation.resource(for: .live), "live-tv")
-        XCTAssertEqual(DesktopNavigationAnimation.resource(for: .vod), "playlists")
     }
     func testMotionStopsWhenDisabledReducedOrBackgroundedAndIdleNeverLoops() {
         let play = DesktopNavigationAnimation.shouldPlay

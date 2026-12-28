@@ -4439,3 +4439,4 @@
 "Índice" = "Índice";
 "Índice de la comunidad" = "Índice de la comunidad";
 "العربية" = "العربية";
+"Harbor is not allowed to use your local network. Allow it in Settings, then scan again." = "Harbor no tiene permiso para usar tu red local. Actívalo en Ajustes y vuelve a buscar.";

@@ -27,6 +27,11 @@ actor SportsReminderService {
         return activeOwner == owner && ids.contains(identifier(event, owner: owner))
     }
     func cancel(_ event: SportsEvent, owner: String) { center.removePendingNotificationRequests(withIdentifiers: [identifier(event, owner: owner)]) }
+    /// The Sports section is gone, so a reminder scheduled by an earlier version must not fire.
+    func removeAll() async {
+        let old = await pendingIDs().filter { $0.hasPrefix("harbor-sports-") }
+        center.removePendingNotificationRequests(withIdentifiers: old)
+    }
     func removeOtherAccounts(owner: String) async {
         activeOwner = owner
         let prefix = "harbor-sports-" + EBookShelf.hash(owner) + "-"

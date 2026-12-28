@@ -51,7 +51,6 @@ struct SearchView: View {
                 SearchTopMatchCard(media: topMatch, destination: matchDestination ?? topMatch, app: app).padding(.horizontal)
             }
             if let anime = topAnime { AniListRelationsSection(media: anime, app: app).padding(.horizontal).padding(.bottom, 8) }
-            if isTitleQuery { SearchLiveTVSection(app: app, query: query) }
             if isTitleQuery { SearchPeopleSection(app: app, query: query) }
             aiSearchLink
             CatalogRails(rows: SearchPresentation.rows(rows), app: app, titleOverrides: searchTitles, browseCatalogs: false, onSelect: { history.record(query) })

@@ -16,8 +16,6 @@ enum DesktopNavigationAnimation {
     static let resources = ["home", "catalogs", "movies", "shows", "music", "anime", "manga", "ebook", "live-tv", "playlists", "calendar", "library", "collections", "downloads", "addons", "settings"]
     static func resource(for section: HarborSection) -> String? {
         switch section {
-        case .live: "live-tv"
-        case .vod: "playlists"
         case .downloads: "downloads"
         default: resources.contains(section.rawValue) ? section.rawValue : nil
         }

@@ -35,6 +35,8 @@ final class CastController {
 
     private(set) var targets: [CastTarget] = []
     private(set) var scanning = false
+    /// iOS is refusing the local network, so no scan can find anything until the person allows it in Settings.
+    private(set) var localNetworkDenied = false
     private(set) var selected: CastTarget?
     private(set) var phase: Phase = .idle
     private(set) var positionSec: Double = 0
@@ -77,12 +79,27 @@ final class CastController {
     func scan() async {
         guard !scanning else { return }
         scanning = true
-        async let rokus = CastDiscovery.discoverRokus(transport: transport)
-        async let chromecasts = CastChromecastDiscovery.discover()
-        let found = await rokus + chromecasts
-        targets = Self.merged(found, manualTargets)
+        localNetworkDenied = false
+        targets = manualTargets
+        await discoverOnce()
+        // The first search can run while iOS is still asking for local network access, so an empty one is repeated.
+        if targets.isEmpty { await discoverOnce() }
+        if targets.isEmpty { localNetworkDenied = await CastLocalNetwork.isDenied() }
         scanning = false
     }
+
+    /// Each protocol adds its devices as soon as it finishes, so a slow one does not hide the others.
+    private func discoverOnce() async {
+        async let chromecasts: Void = discoverChromecasts()
+        async let renderers: Void = discoverRenderers()
+        async let rokus: Void = discoverRokus()
+        _ = await (chromecasts, renderers, rokus)
+    }
+
+    private func discoverChromecasts() async { add(await CastChromecastDiscovery.discover()) }
+    private func discoverRenderers() async { add(await CastDLNADiscovery.discover(transport: transport)) }
+    private func discoverRokus() async { add(await CastDiscovery.discoverRokus(transport: transport)) }
+    private func add(_ found: [CastTarget]) { targets = Self.merged(targets, found) }
 
     /// A typed address: a Roku (bare host or port 8060), or a DLNA device-description URL. Desktop has no manual entry;
     /// iOS needs it because multicast discovery is unavailable.
@@ -131,7 +148,12 @@ final class CastController {
 
     private static func merged(_ first: [CastTarget], _ second: [CastTarget]) -> [CastTarget] {
         var seen = Set<String>()
-        return (first + second).filter { seen.insert($0.id).inserted }
+        var controlURLs = Set<String>()
+        return (first + second).filter { target in
+            guard seen.insert(target.id).inserted else { return false }
+            // One DLNA renderer can publish more than one description; its control URL identifies it.
+            return target.endpoint.isEmpty || controlURLs.insert(target.endpoint).inserted
+        }
     }
 
     // MARK: Session
@@ -362,13 +384,23 @@ final class CastController {
             controlURL: target.endpoint,
             mediaURL: mediaURL,
             title: title,
-            contentType: nil,
+            contentType: await mimeType(of: mediaURL, vendor: target.vendor),
             startSeconds: startSeconds,
             vendor: target.vendor
         )
         for call in plan {
             try await perform(call)
         }
+    }
+
+    /// The real type of the file, so the TV plays the original as it is: from the extension, or else asked of the server.
+    /// nil leaves Desktop's vendor default.
+    private func mimeType(of url: String, vendor: DLNAVendor) async -> String? {
+        if let known = CastDLNA.mimeType(url: url, vendor: vendor) { return known }
+        guard let request = CastNet.request(url, method: "HEAD", timeout: 4),
+              let type = try? await transport.send(request).contentType?.lowercased(),
+              type.hasPrefix("video/") else { return nil }
+        return type
     }
 
     /// Sends one SOAP call and applies Desktop's ignore and retry rules. Returns the response body.

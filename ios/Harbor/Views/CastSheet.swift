@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Desktop's cast menu (`cast-menu.tsx`) and cast session bar (`cast-session-bar.tsx`) for Chromecast, Roku and DLNA renderers.
 /// AirPlay is not here; it already has its own route picker in the player.
@@ -48,6 +49,7 @@ private struct CastTargetsSection: View {
     let source: PlaybackSource
     let title: String
     let startSeconds: Double
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         Section {
@@ -55,6 +57,12 @@ private struct CastTargetsSection: View {
                 HStack(spacing: 10) {
                     ProgressView()
                     Text(DesktopInterfaceText.value("Scanning your network…"))
+                }
+            } else if controller.localNetworkDenied {
+                Text(DesktopInterfaceText.value("Harbor is not allowed to use your local network. Allow it in Settings, then scan again."))
+                    .foregroundStyle(.secondary)
+                Button(DesktopInterfaceText.value("Open Settings")) {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                 }
             } else if controller.targets.isEmpty {
                 Text(DesktopInterfaceText.value("No Chromecast, DLNA, or Roku devices found. Make sure your TV is on, woken up, and on the same Wi-Fi."))
@@ -81,7 +89,7 @@ private struct CastTargetRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: target.kind == .dlna ? "speaker.wave.2" : "tv")
+            Image(systemName: "tv")
                 .frame(width: 28)
             VStack(alignment: .leading, spacing: 2) {
                 Text(target.name)
@@ -92,13 +100,19 @@ private struct CastTargetRow: View {
     }
 
     private var detail: String {
-        if let model = target.model, !model.isEmpty { return model }
-        if target.kind == .dlna { return DesktopInterfaceText.value("DLNA TV") }
-        return target.host
+        // One TV can appear under two protocols, which play different files, so the protocol is named.
+        let name: String
+        switch target.kind {
+        case .chromecast: name = "Chromecast"
+        case .dlna: name = "DLNA"
+        case .roku: name = "Roku"
+        }
+        let model = target.model ?? ""
+        return name + " · " + (model.isEmpty ? target.host : model)
     }
 }
 
-/// Manual entry: a Roku address on port 8060, or a DLNA device-description URL. iOS has no multicast discovery.
+/// Manual entry for a device the search missed: a Roku address on port 8060, or a DLNA device-description URL.
 private struct CastAddressSection: View {
     let controller: CastController
     @Binding var address: String

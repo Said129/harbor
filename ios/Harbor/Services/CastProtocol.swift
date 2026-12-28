@@ -8,13 +8,14 @@ protocol CastTransport: Sendable {
 struct CastReply: Equatable, Sendable {
     let status: Int
     let body: String
+    var contentType: String? = nil
 }
 
 struct CastURLTransport: CastTransport {
     func send(_ request: URLRequest) async throws -> CastReply {
         let (data, response) = try await URLSession.shared.data(for: request)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        return CastReply(status: status, body: String(decoding: data, as: UTF8.self))
+        let http = response as? HTTPURLResponse
+        return CastReply(status: http?.statusCode ?? 0, body: String(decoding: data, as: UTF8.self), contentType: http?.value(forHTTPHeaderField: "Content-Type"))
     }
 }
 
@@ -56,7 +57,7 @@ struct CastTarget: Equatable, Identifiable, Sendable {
     var port: UInt16 = CastChromecast.port
 }
 
-/// Desktop's `CastDeviceInfo` kinds that iOS can reach. Chromecast is found by Bonjour, Roku by ECP probes, DLNA by a description URL.
+/// Desktop's `CastDeviceInfo` kinds that iOS can reach. Chromecast is found by Bonjour, Roku by ECP probes, DLNA by unicast SSDP or a description URL.
 enum CastProtocolKind: String, Equatable, Sendable {
     case roku
     case dlna
