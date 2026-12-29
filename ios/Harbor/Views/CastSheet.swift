@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// Desktop's cast menu (`cast-menu.tsx`) and cast session bar (`cast-session-bar.tsx`) for Chromecast, Roku and DLNA renderers.
+/// Desktop's cast menu (`cast-menu.tsx`) and cast session bar (`cast-session-bar.tsx`) for Chromecast, Roku and DLNA renderers, and Vimu.
 /// AirPlay is not here; it already has its own route picker in the player.
 struct CastSheet: View {
     let controller: CastController
@@ -106,6 +106,7 @@ private struct CastTargetRow: View {
         case .chromecast: name = "Chromecast"
         case .dlna: name = "DLNA"
         case .roku: name = "Roku"
+        case .vimu: name = "Vimu"
         }
         let model = target.model ?? ""
         return name + " · " + (model.isEmpty ? target.host : model)
@@ -145,8 +146,16 @@ private struct CastSessionSection: View {
             if let target = controller.selected {
                 Text(sessionLabel(target)).font(.headline)
                 transportRow
+                if target.kind == .vimu, controller.phase == .connecting {
+                    Text(DesktopInterfaceText.value("If your TV asks to allow debugging, accept it and tick Always allow."))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
                 if target.kind != .roku {
                     seekRow
+                }
+                // Vimu's volume is left to the TV remote.
+                if target.kind == .chromecast || target.kind == .dlna {
                     volumeRow
                 }
             }

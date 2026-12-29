@@ -79,6 +79,10 @@ def main():
         payload = Path(temporary) / "Payload"
         payload.mkdir()
         shutil.copytree(app, payload / app.name, symlinks=True)
+        # A signing tool rewrites binaries in place, and some vendor frameworks ship them read-only.
+        for entry in (payload / app.name).rglob("*"):
+            if not entry.is_symlink():
+                entry.chmod(entry.stat().st_mode | stat.S_IWUSR)
         subprocess.run(["/usr/bin/ditto", "-c", "-k", "--keepParent", str(payload), str(output)], check=True)
     with zipfile.ZipFile(output) as archive:
         require(archive.testzip() is None, "IPA ZIP integrity check failed")

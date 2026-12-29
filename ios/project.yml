@@ -221,6 +221,7 @@ targets:
       - path: HarborTests/LiveTVSearchTests.swift
       - path: HarborTests/CriticsPickTests.swift
       - path: HarborTests/CastProtocolTests.swift
+      - path: HarborTests/CastVimuTests.swift
       - path: HarborTests/CustomStreamFiltersTests.swift
       - path: HarborTests/SimklHomeRailsTests.swift
       - path: HarborTests/MyAnimeListListsTests.swift

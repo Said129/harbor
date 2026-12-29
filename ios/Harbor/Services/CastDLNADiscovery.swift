@@ -31,33 +31,44 @@ enum CastDLNADiscovery {
         }
     }
 
-    /// Every renderer that answered SSDP, plus Samsung TVs that only keep their description on port 9197.
+    /// Where renderers answered before. They are asked there directly too, because a search datagram or its reply can be lost.
+    private static let rememberedKey = "harbor.cast.renderers"
+    static let rememberedLimit = 8
+
+    /// Every renderer that answered SSDP or was found before, plus Samsung TVs that only keep their description on port 9197.
     static func discover(transport: CastTransport) async -> [CastTarget] {
         guard let local = CastDiscovery.localIPv4() else { return [] }
         let hosts = CastDiscovery.subnetHosts(localIPv4: local)
+        let remembered = UserDefaults.standard.stringArray(forKey: rememberedKey) ?? []
+        let nearby = remembered.filter { url in URL(string: url)?.host.map { hosts.contains($0) } ?? false }
         let answered = await search(hosts: hosts)
-        let found = await describe(answered, transport: transport)
-        if !found.isEmpty { return found }
-        return await describe(hosts.map { "http://\($0):9197/dmr" }, transport: transport)
+        var found = await describe(Set(answered).union(nearby).sorted(), transport: transport)
+        if found.isEmpty { found = await describe(hosts.map { "http://\($0):9197/dmr" }, transport: transport) }
+        if !found.isEmpty {
+            let urls = found.map { $0.url }
+            let kept = urls + remembered.filter { !urls.contains($0) }
+            UserDefaults.standard.set(Array(kept.prefix(rememberedLimit)), forKey: rememberedKey)
+        }
+        return found.map { $0.target }
     }
 
-    private static func describe(_ urls: [String], transport: CastTransport) async -> [CastTarget] {
-        var found: [CastTarget] = []
+    private static func describe(_ urls: [String], transport: CastTransport) async -> [(url: String, target: CastTarget)] {
+        var found: [(url: String, target: CastTarget)] = []
         for start in stride(from: 0, to: urls.count, by: probeConcurrency) {
             let chunk = Array(urls[start..<min(start + probeConcurrency, urls.count)])
-            let targets = await withTaskGroup(of: CastTarget?.self, returning: [CastTarget].self) { group in
+            let targets = await withTaskGroup(of: (String, CastTarget?).self, returning: [(url: String, target: CastTarget)].self) { group in
                 for url in chunk {
-                    group.addTask { await CastDLNA.probeDescription(url: url, transport: transport) }
+                    group.addTask { (url, await CastDLNA.probeDescription(url: url, transport: transport)) }
                 }
-                var results: [CastTarget] = []
-                for await target in group {
-                    if let target { results.append(target) }
+                var results: [(url: String, target: CastTarget)] = []
+                for await (url, target) in group {
+                    if let target { results.append((url: url, target: target)) }
                 }
                 return results
             }
             found.append(contentsOf: targets)
         }
-        return found.sorted { $0.host < $1.host }
+        return found.sorted { $0.target.host < $1.target.host }
     }
 
     /// Three rounds, because the first datagram to a host is often lost while its address is still being resolved.

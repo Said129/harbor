@@ -42,6 +42,7 @@ struct TraktSettingsView: View {
                 } else {
                     Button { connecting = true } label: { Text(text("Connect Trakt")).frame(maxWidth: .infinity, minHeight: 44) }
                         .buttonStyle(HarborAccountButtonStyle(primary: true)).disabled(!model.store.ready).accessibilityIdentifier("trakt-connect")
+                    TraktOwnAppSection()
                 }
                 HarborSettingsToggle("Trakt progress", note: "Pulls what you have part-watched on Trakt into the row, marked with the Trakt logo. Requires a connected Trakt account.", isOn: progress)
                     .disabled(privateContinuing).accessibilityIdentifier("trakt-enable-progress")
@@ -67,6 +68,46 @@ struct TraktSettingsView: View {
             .confirmationDialog(text("Disconnect"), isPresented: $disconnecting, titleVisibility: .visible) {
                 Button(text("Disconnect"), role: .destructive) { model.disconnect() }; Button(text("Cancel"), role: .cancel) { }
             }
+    }
+}
+/// The keys of the person's own Trakt app. Only offered while signed out: a session belongs to the app that opened it.
+private struct TraktOwnAppSection: View {
+    @State private var saved = TraktCredentials.saved != nil
+    @State private var clientID = ""
+    @State private var clientSecret = ""
+    @State private var problem: String?
+    private func text(_ value: String) -> String { DesktopInterfaceText.value(value) }
+
+    var body: some View {
+        DisclosureGroup(text("Use your own Trakt app")) {
+            VStack(alignment: .leading, spacing: 12) {
+                if saved {
+                    Text(text("Your own Trakt app is in use.")).font(.callout)
+                    Button(text("Remove keys"), role: .destructive) { store(nil) }.frame(minHeight: 44)
+                } else {
+                    Text(text("Use this if signing in fails. Create an app at trakt.tv/oauth/applications with the redirect URI urn:ietf:wg:oauth:2.0:oob, then copy its two keys here."))
+                        .font(.caption).foregroundStyle(.secondary)
+                    Link("trakt.tv/oauth/applications", destination: URL(string: "https://trakt.tv/oauth/applications")!).frame(minHeight: 44)
+                    TextField(text("Client ID"), text: $clientID).textInputAutocapitalization(.never).autocorrectionDisabled().frame(minHeight: 44)
+                    SecureField(text("Client Secret"), text: $clientSecret).frame(minHeight: 44)
+                    Button(text("Save keys")) {
+                        if let keys = TraktCredentials(clientID: clientID, clientSecret: clientSecret) {
+                            store(keys)
+                        } else {
+                            problem = "Check the two keys: each is a long code without spaces."
+                        }
+                    }.frame(minHeight: 44).disabled(clientID.isEmpty || clientSecret.isEmpty)
+                }
+                if let problem { Text(text(problem)).foregroundStyle(.orange) }
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
+        }.accessibilityIdentifier("trakt-own-app")
+    }
+
+    private func store(_ keys: TraktCredentials?) {
+        do {
+            try TraktCredentials.save(keys)
+            saved = keys != nil; clientID = ""; clientSecret = ""; problem = nil
+        } catch { problem = "Could not save the account on this device." }
     }
 }
 struct TraktDeviceAuthorizationView: View {

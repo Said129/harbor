@@ -1,0 +1,126 @@
+import XCTest
+@testable import Harbor
+
+/// Sending to Vimu over ADB, the redirect resolution before a cast, and the person's own Trakt app. No network.
+final class CastVimuTests: XCTestCase {
+    /// Hands out the device's bytes in order and keeps what was sent.
+    private final class ScriptedStream: CastADBStream, @unchecked Sendable {
+        private let lock = NSLock()
+        private var incoming: Data
+        private var packets: [Data] = []
+
+        init(_ replies: [CastADBPacket]) { incoming = replies.reduce(into: Data()) { $0.append($1.encoded) } }
+        var sent: [Data] { lock.withLock { packets } }
+        func send(_ data: Data) async throws { lock.withLock { packets.append(data) } }
+        func receive(count: Int, timeout: TimeInterval) async throws -> Data {
+            try lock.withLock {
+                guard incoming.count >= count else { throw CastProtocolError.transport }
+                let head = Data(incoming.prefix(count))
+                incoming = Data(incoming.dropFirst(count))
+                return head
+            }
+        }
+        func close() {}
+    }
+
+    func testADBPublicKeyMatchesAndroidTools() throws {
+        // A throwaway key: the modulus from openssl and the line `adb pubkey` printed for it.
+        let hex = [
+            "bbc9208072505202e6f4093da200c82a89d9507edff82b296b791b670995364adf686e14196322a679148ceb4bfa0c54",
+            "457a65ba9e113b9e99c09489e2bf67511e7d7681f9a7666c5ae64df2e5226b6bc8734f31fa80f3469e9c15fe93eb6c5e",
+            "62d13830a880f8cdf83397885d522c34537e332b605d4a41289bcb4fae58d56b9fbd51daefe25fa0deb2efbf74c65fb2",
+            "df8c6ccc274fcfff109d5c219caeec21f4f9fb3ef4935d304d9315053271080dc6895cfcb7ef446cc6ac9020f180c8eb",
+            "3a959a23aa385dc770a9a0bf2ffa39aac3b82de8d7b81acccd46cb8802b46cc47c570580183423093048d09fc2998d9c",
+            "d50c966e8d59c0d7e01623cc760751bd"
+        ].joined()
+        let expected = [
+            "QAAAAGuOooq9UQd2zCMW4NfAWY1ulgzVnI2Zwp/QSDAJIzQYgAVXfMRstAKIy0bNzBq41+gtuMOqOfovv6CpcMddOKojmpU6",
+            "68iA8SCQrMZsRO+3/FyJxg0IcTIFFZNNMF2T9D77+fQh7K6cIVydEP/PTyfMbIzfsl/GdL/vst6gX+Lv2lG9n2vVWK5Py5so",
+            "QUpdYCszflM0LFJdiJcz+M34gKgwONFiXmzrk/4VnJ5G84D6MU9zyGtrIuXyTeZabGan+YF2fR5RZ7/iiZTAmZ47EZ66ZXpF",
+            "VAz6S+uMFHmmImMZFG5o30o2lQlnG3lrKSv4335Q2YkqyACiPQn05gJSUHKAIMm7hia//BkXA7pBTPQYWLEDbR31QElnRIk5",
+            "T9mdByrC+CAmvVMERzmmNGieOHff9oU0Ul1yv49gZ1UYamgVcosZ0fan73YTCS/R9XtM/XzwYVu3/+U8mwEeykcDTAGftxyz",
+            "+K+TkN1qq91MkG6FN7ySugK54ylZhkiYybcb7Pfoc/2RQPgQU1mNdxHPyVIZg7qlP5HG05D+w+SKp9ARgSdcMTnrA2rZAS+S",
+            "Xuiik9FOpXCKBusCswxgg9sPmY8mi+jDoVe86rRK6Suf0ghNqbeJ/EqwNjza+hHs41s7Wfi3caftX/FUUxhpcO8LTbHHX5PN",
+            "gb01wmmDVRbofjvgn7o5KgEAAQA="
+        ].joined()
+        let digits = Array(hex)
+        let modulus = stride(from: 0, to: digits.count, by: 2).compactMap { UInt8(String(digits[$0...$0 + 1]), radix: 16) }
+        XCTAssertEqual(modulus.count, 256)
+        XCTAssertEqual(CastADBKey.androidPublicKey(modulus: modulus, exponent: 65_537).base64EncodedString(), expected)
+    }
+
+    func testADBClientSignsInAndRunsACommand() async throws {
+        let stream = ScriptedStream([
+            CastADBPacket(command: CastADBPacket.auth, arg0: 1, arg1: 0, payload: Data(repeating: 7, count: 20)),
+            CastADBPacket(command: CastADBPacket.connect, arg0: 0x0100_0000, arg1: 4096, payload: Data("device::".utf8)),
+            CastADBPacket(command: CastADBPacket.okay, arg0: 9, arg1: 1),
+            CastADBPacket(command: CastADBPacket.write, arg0: 9, arg1: 1, payload: Data("package:/data/app/vimu.apk".utf8)),
+            CastADBPacket(command: CastADBPacket.close, arg0: 9, arg1: 1)
+        ])
+        let client = CastADBClient(stream: stream, key: try CastADBKey.create(permanent: false))
+        try await client.connect()
+        let output = try await client.shell(CastVimu.installedCommand)
+        XCTAssertEqual(output, "package:/data/app/vimu.apk")
+        let commands = try stream.sent.map { try CastADBPacket.header(Data($0.prefix(CastADBPacket.headerLength))).packet.command }
+        XCTAssertEqual(commands, [CastADBPacket.connect, CastADBPacket.auth, CastADBPacket.open, CastADBPacket.okay, CastADBPacket.close])
+        XCTAssertEqual(stream.sent[1].count, CastADBPacket.headerLength + 256)
+    }
+
+    func testLaunchCommandQuotesTheLinkAndTitle() {
+        let command = CastVimu.launchCommand(url: "http://host/a.mkv?x=1&y=$(reboot)", title: "Ocean's Eleven", startSeconds: 90, restart: true)
+        XCTAssertEqual(command, "am start -S -n net.gtvbox.videoplayer/.PlayerActivity -a android.intent.action.VIEW "
+            + "-d 'http://host/a.mkv?x=1&y=$(reboot)' -t 'video/*' --ez forceresume false "
+            + "--es forcename 'Ocean'\\''s Eleven' --ei startfrom 90000")
+    }
+
+    func testStatusComesFromVimuAndMovesForwardWhilePlaying() {
+        let output = """
+        100.00 50.00
+          PlayerActivity other.app/PlayerActivity (userId=0)
+            package=other.app
+            active=true
+            state=PlaybackState {state=2, position=5, buffered position=0, speed=1.0, updated=1}
+          PlayerActivity net.gtvbox.videoplayer/PlayerActivity (userId=0)
+            package=net.gtvbox.videoplayer
+            active=true
+            state=PlaybackState {state=3, position=27000, buffered position=0, speed=1.0, updated=90000, actions=3963}
+        """
+        XCTAssertEqual(CastVimu.parseStatus(output), CastVimu.Status(state: "PLAYING", positionSec: 37))
+        XCTAssertNil(CastVimu.parseStatus("100.00 50.00\nSessions Stack - have 0 sessions:"))
+    }
+
+    func testDebuggingPortAddressesAreAndroidTVs() {
+        XCTAssertEqual(CastController.debuggingHost("192.168.1.20:5555"), "192.168.1.20")
+        XCTAssertNil(CastController.debuggingHost("192.168.1.20"))
+        XCTAssertNil(CastController.debuggingHost("http://192.168.1.20:16109/"))
+    }
+
+    func testStreamLinkIsFollowedToTheFile() async throws {
+        let link = try await CastStreamLink.resolve("https://addon.invalid/playback/abc") { url in
+            url.host == "addon.invalid" ? .init(status: 307, location: "https://cdn.invalid/film") : .init(status: 206, location: nil)
+        }
+        XCTAssertEqual(link, "https://cdn.invalid/film")
+    }
+
+    func testStreamLinkOfAnotherConnectionIsRefused() async {
+        do {
+            _ = try await CastStreamLink.resolve("https://addon.invalid/playback/abc") { _ in
+                .init(status: 302, location: "https://slate.elfhosted.com/ip.mp4")
+            }
+            XCTFail("The warning video must not be sent to the TV")
+        } catch {
+            XCTAssertEqual(error as? CastProtocolError, .linkRefused)
+        }
+    }
+
+    func testOwnTraktAppSignsInDirectlyWithTrakt() throws {
+        let app = try XCTUnwrap(TraktCredentials(clientID: " own-id ", clientSecret: "own-secret"))
+        let poll = try TraktEndpoint.poll("owned-device").request(app: app)
+        XCTAssertEqual(poll.url?.absoluteString, "https://api.trakt.tv/oauth/device/token")
+        let body = try JSONDecoder().decode(JSONValue.self, from: XCTUnwrap(poll.httpBody))
+        XCTAssertEqual(body["client_id"].string, "own-id")
+        XCTAssertEqual(body["client_secret"].string, "own-secret")
+        XCTAssertEqual(poll.value(forHTTPHeaderField: "trakt-api-key"), "own-id")
+        XCTAssertNil(TraktCredentials(clientID: "has space", clientSecret: "x"))
+    }
+}

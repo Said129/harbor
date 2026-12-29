@@ -4440,3 +4440,15 @@
 "Índice de la comunidad" = "Índice de la comunidad";
 "العربية" = "العربية";
 "Harbor is not allowed to use your local network. Allow it in Settings, then scan again." = "Harbor no tiene permiso para usar tu red local. Actívalo en Ajustes y vuelve a buscar.";
+"This link only works on the connection that asked for it. Open the title again and cast the new link." = "Este enlace solo funciona en la conexión que lo pidió. Vuelve a abrir el título y envía el enlace nuevo.";
+"The TV did not allow Harbor. Cast again, then accept the debugging prompt on the TV and tick Always allow." = "La tele no ha permitido a Harbor. Vuelve a enviar, acepta el aviso de depuración en la tele y marca Permitir siempre.";
+"Vimu Media Player is not installed on this TV." = "Vimu Media Player no está instalado en esta tele.";
+"If your TV asks to allow debugging, accept it and tick Always allow." = "Si la tele pide permitir la depuración, acéptalo y marca Permitir siempre.";
+"Use your own Trakt app" = "Usar tu propia app de Trakt";
+"Use this if signing in fails. Create an app at trakt.tv/oauth/applications with the redirect URI urn:ietf:wg:oauth:2.0:oob, then copy its two keys here." = "Úsalo si el inicio de sesión falla. Crea una app en trakt.tv/oauth/applications con la URI de redirección urn:ietf:wg:oauth:2.0:oob y copia aquí sus dos claves.";
+"Client ID" = "Client ID";
+"Client Secret" = "Client Secret";
+"Save keys" = "Guardar claves";
+"Remove keys" = "Quitar claves";
+"Your own Trakt app is in use." = "Se está usando tu propia app de Trakt.";
+"Check the two keys: each is a long code without spaces." = "Revisa las dos claves: cada una es un código largo sin espacios.";

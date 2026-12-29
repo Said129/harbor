@@ -3,6 +3,12 @@ import Foundation
 /// The network seam for the casting protocols, shaped like `AniListTransport`. Tests supply canned replies; the app uses `CastURLTransport`.
 protocol CastTransport: Sendable {
     func send(_ request: URLRequest) async throws -> CastReply
+    /// The address a TV should be given for a stream link.
+    func finalLink(of url: String) async throws -> String
+}
+
+extension CastTransport {
+    func finalLink(of url: String) async throws -> String { url }
 }
 
 struct CastReply: Equatable, Sendable {
@@ -12,6 +18,10 @@ struct CastReply: Equatable, Sendable {
 }
 
 struct CastURLTransport: CastTransport {
+    func finalLink(of url: String) async throws -> String {
+        try await CastStreamLink.resolve(url)
+    }
+
     func send(_ request: URLRequest) async throws -> CastReply {
         let (data, response) = try await URLSession.shared.data(for: request)
         let http = response as? HTTPURLResponse
@@ -40,6 +50,12 @@ enum CastProtocolError: Error, Equatable, Sendable {
     case chromecastTLS
     /// The receiver answered with an error (LOAD_FAILED, INVALID_REQUEST, no app launched), or a request had no session.
     case chromecastRejected(String)
+    /// The stream link answered with its "another connection" video instead of the file.
+    case linkRefused
+    /// The TV did not accept Harbor's ADB key.
+    case adbNotAuthorized
+    case vimuMissing
+    case vimuRefused
 }
 
 /// A renderer Harbor can cast to. `endpoint` is the Roku ECP base (`http://host:8060/`) or the DLNA AVTransport control URL.
@@ -53,15 +69,17 @@ struct CastTarget: Equatable, Identifiable, Sendable {
     /// DLNA only: the RenderingControl URL used for SetVolume.
     var volumeEndpoint: String? = nil
     var vendor: DLNAVendor = .other
-    /// Chromecast only: the CASTv2 port that the Bonjour resolve reported.
+    /// Chromecast: the CASTv2 port that the Bonjour resolve reported. Vimu: the TV's debugging port.
     var port: UInt16 = CastChromecast.port
 }
 
 /// Desktop's `CastDeviceInfo` kinds that iOS can reach. Chromecast is found by Bonjour, Roku by ECP probes, DLNA by unicast SSDP or a description URL.
+/// Vimu is an iOS addition, found by an Android TV's debugging port.
 enum CastProtocolKind: String, Equatable, Sendable {
     case roku
     case dlna
     case chromecast
+    case vimu
 }
 
 /// Request builders and string helpers shared by the Roku and DLNA protocols.

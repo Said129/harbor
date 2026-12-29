@@ -1,7 +1,25 @@
 import Foundation
 
+/// The person's own Trakt API app, used in place of Harbor's when Harbor's sign-in server cannot finish a sign-in.
+struct TraktCredentials: Codable, Equatable, Sendable {
+    let clientID: String
+    let clientSecret: String
+
+    init?(clientID: String, clientSecret: String) {
+        let id = clientID.trimmingCharacters(in: .whitespacesAndNewlines), secret = clientSecret.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard SimklEndpoint.validToken(id), SimklEndpoint.validToken(secret), id.utf8.count <= 256, secret.utf8.count <= 256 else { return nil }
+        self.clientID = id; self.clientSecret = secret
+    }
+
+    private static let key = "native-trakt-own-app-v1"
+    static var saved: TraktCredentials? { try? KeychainStore().read(key, as: TraktCredentials.self) }
+    static func save(_ value: TraktCredentials?) throws {
+        if let value { try KeychainStore().write(value, key: key) } else { try KeychainStore().remove(key) }
+    }
+}
 enum TraktConfiguration {
-    static let clientID = "71ef7ea86333eab031c8830f8200df1f2f16ef9a3335a67470be4950ac80b925"
+    static let harborClientID = "71ef7ea86333eab031c8830f8200df1f2f16ef9a3335a67470be4950ac80b925"
+    static var clientID: String { TraktCredentials.saved?.clientID ?? harborClientID }
     static let tokenBase = "https://harborcommunity.site"
     static let verificationURL = URL(string: "https://trakt.tv/activate")!
 }
@@ -46,17 +64,29 @@ struct TraktPin: Equatable, Sendable {
 enum TraktEndpoint: Sendable {
     case deviceCode, poll(String), refresh(String), me, playback, watch(TraktWatchEndpoint), library(TraktLibraryEndpoint), home(TraktHomeEndpoint), related(TraktRelatedTarget)
     var authenticated: Bool { switch self { case .me, .playback, .watch, .library, .home: true; default: false } }
-    func request(token: String? = nil) throws -> URLRequest {
+    func request(token: String? = nil, app: TraktCredentials? = TraktCredentials.saved) throws -> URLRequest {
         let url: URL, body: JSONValue?
+        let clientID = app?.clientID ?? TraktConfiguration.harborClientID
         switch self {
         case .deviceCode:
-            url = URL(string: "https://api.trakt.tv/oauth/device/code")!; body = .object(["client_id": .string(TraktConfiguration.clientID)])
+            url = URL(string: "https://api.trakt.tv/oauth/device/code")!; body = .object(["client_id": .string(clientID)])
         case .poll(let code):
             guard SimklEndpoint.validToken(code), code.utf8.count <= 4_096 else { throw HarborError(code: "trakt-code") }
-            url = URL(string: TraktConfiguration.tokenBase + "/api/trakt/device-token")!; body = .object(["code": .string(code)])
+            if let app {
+                url = URL(string: "https://api.trakt.tv/oauth/device/token")!
+                body = .object(["code": .string(code), "client_id": .string(app.clientID), "client_secret": .string(app.clientSecret)])
+            } else {
+                url = URL(string: TraktConfiguration.tokenBase + "/api/trakt/device-token")!; body = .object(["code": .string(code)])
+            }
         case .refresh(let token):
             guard SimklEndpoint.validToken(token) else { throw HarborError(code: "trakt-session") }
-            url = URL(string: TraktConfiguration.tokenBase + "/api/trakt/token")!; body = .object(["refresh_token": .string(token), "grant_type": .string("refresh_token")])
+            if let app {
+                url = URL(string: "https://api.trakt.tv/oauth/token")!
+                body = .object(["refresh_token": .string(token), "grant_type": .string("refresh_token"), "client_id": .string(app.clientID),
+                                "client_secret": .string(app.clientSecret), "redirect_uri": .string("urn:ietf:wg:oauth:2.0:oob")])
+            } else {
+                url = URL(string: TraktConfiguration.tokenBase + "/api/trakt/token")!; body = .object(["refresh_token": .string(token), "grant_type": .string("refresh_token")])
+            }
         case .me: url = URL(string: "https://api.trakt.tv/users/me")!; body = nil
         case .playback: url = URL(string: "https://api.trakt.tv/sync/playback?limit=40")!; body = nil
         case .watch(let endpoint): url = URL(string: "https://api.trakt.tv" + endpoint.path)!; body = endpoint.body
@@ -71,7 +101,7 @@ enum TraktEndpoint: Sendable {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
         request.httpMethod = body == nil ? "GET" : "POST"
         request.setValue("application/json", forHTTPHeaderField: "Accept"); request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("2", forHTTPHeaderField: "trakt-api-version"); request.setValue(TraktConfiguration.clientID, forHTTPHeaderField: "trakt-api-key")
+        request.setValue("2", forHTTPHeaderField: "trakt-api-version"); request.setValue(clientID, forHTTPHeaderField: "trakt-api-key")
         if authenticated {
             guard let token, SimklEndpoint.validToken(token) else { throw HarborError(code: "trakt-not-connected") }
             request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
