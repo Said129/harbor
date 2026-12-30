@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-/// Vimu Media Player on an Android TV, driven over ADB. It is launched with the link, then follows the media keys.
+/// Vimu Media Player on an Android TV, driven over ADB. Finding the TV and reading what it plays is shared with Just Player. It is launched with the link, then follows the media keys.
 /// It is found by the TV's open debugging port, so network debugging has to be on in the TV's developer options.
 enum CastVimu {
     static let appID = "net.gtvbox.videoplayer"
@@ -12,8 +12,6 @@ enum CastVimu {
         static let pause = "input keyevent 127"
     }
 
-    static let installedCommand = "pm path \(appID)"
-    static let stopCommand = "am force-stop \(appID)"
     /// The uptime line dates the position that the media session reports.
     static let statusCommand = "cat /proc/uptime; dumpsys media_session"
 
@@ -46,9 +44,9 @@ enum CastVimu {
         return words.joined(separator: " ")
     }
 
-    /// Vimu's media session in `dumpsys media_session`, the active one if it has several. A playing position is brought
-    /// forward from the moment it was reported. nil when Vimu has no session.
-    static func parseStatus(_ output: String) -> Status? {
+    /// The player's media session in `dumpsys media_session`, the active one if it has several. A playing position is brought
+    /// forward from the moment it was reported. nil when the player has no session.
+    static func parseStatus(_ output: String, appID: String = CastVimu.appID) -> Status? {
         let lines = output.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
         let uptime = lines.first.flatMap { $0.split(separator: " ").first }.flatMap { Double($0) }
         var ours = false

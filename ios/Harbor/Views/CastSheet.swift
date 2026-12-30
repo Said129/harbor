@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// Desktop's cast menu (`cast-menu.tsx`) and cast session bar (`cast-session-bar.tsx`) for Chromecast, Roku and DLNA renderers, and Vimu.
+/// Desktop's cast menu (`cast-menu.tsx`) and cast session bar (`cast-session-bar.tsx`) for Chromecast, Roku and DLNA renderers, and Android TV.
 /// AirPlay is not here; it already has its own route picker in the player.
 struct CastSheet: View {
     let controller: CastController
@@ -12,6 +12,8 @@ struct CastSheet: View {
     let startSeconds: Double
     /// The local player's duration in seconds, used for the seek range until the renderer reports its own.
     let duration: Double
+    /// The subtitles that can be sent to Just Player.
+    let subtitles: [PlaybackSource.Subtitle]
     @Environment(\.dismiss) private var dismiss
     @State private var address = ""
 
@@ -19,7 +21,7 @@ struct CastSheet: View {
         NavigationStack {
             List {
                 if controller.selected != nil {
-                    CastSessionSection(controller: controller, duration: duration)
+                    CastSessionSection(controller: controller, duration: duration, subtitles: subtitles)
                 }
                 CastTargetsSection(controller: controller, source: source, title: title, startSeconds: startSeconds)
                 CastAddressSection(controller: controller, address: $address)
@@ -72,7 +74,7 @@ private struct CastTargetsSection: View {
                 Button {
                     Task { await controller.cast(to: target, source: source, title: title, startSeconds: startSeconds) }
                 } label: {
-                    CastTargetRow(target: target)
+                    CastTargetRow(target: target, tvPlayer: controller.tvPlayer)
                 }
                 .accessibilityIdentifier("cast-target-" + target.kind.rawValue)
             }
@@ -80,12 +82,21 @@ private struct CastTargetsSection: View {
                 Task { await controller.scan() }
             }
             .disabled(controller.scanning)
+            if controller.targets.contains(where: { $0.kind == .vimu }) {
+                Picker(DesktopInterfaceText.value("Player on the TV"), selection: Bindable(controller).tvPlayer) {
+                    ForEach(CastTVPlayer.allCases) { player in
+                        Text(player.label).tag(player)
+                    }
+                }
+                .accessibilityIdentifier("cast-tv-player")
+            }
         }
     }
 }
 
 private struct CastTargetRow: View {
     let target: CastTarget
+    let tvPlayer: CastTVPlayer
 
     var body: some View {
         HStack(spacing: 12) {
@@ -106,7 +117,7 @@ private struct CastTargetRow: View {
         case .chromecast: name = "Chromecast"
         case .dlna: name = "DLNA"
         case .roku: name = "Roku"
-        case .vimu: name = "Vimu"
+        case .vimu: name = tvPlayer.label
         }
         let model = target.model ?? ""
         return name + " · " + (model.isEmpty ? target.host : model)
@@ -138,6 +149,7 @@ private struct CastAddressSection: View {
 private struct CastSessionSection: View {
     let controller: CastController
     let duration: Double
+    let subtitles: [PlaybackSource.Subtitle]
     @State private var seekDraft: Double = 0
     @State private var editingSeek = false
 
@@ -154,7 +166,10 @@ private struct CastSessionSection: View {
                 if target.kind != .roku {
                     seekRow
                 }
-                // Vimu's volume is left to the TV remote.
+                if target.kind == .vimu, controller.phase != .connecting {
+                    subtitleRow
+                }
+                // An Android TV's volume is left to its remote.
                 if target.kind == .chromecast || target.kind == .dlna {
                     volumeRow
                 }
@@ -162,6 +177,22 @@ private struct CastSessionSection: View {
         }
         .onChange(of: controller.positionSec) { _, value in
             if !editingSeek { seekDraft = value }
+        }
+    }
+
+    @ViewBuilder private var subtitleRow: some View {
+        if controller.activePlayer == .justPlayer {
+            NavigationLink {
+                CastSubtitleList(controller: controller, subtitles: subtitles)
+            } label: {
+                LabeledContent(DesktopInterfaceText.value("Subtitles"),
+                               value: controller.subtitle.map { CastSubtitleList.name($0) } ?? DesktopInterfaceText.value("Off"))
+            }
+            .accessibilityIdentifier("cast-subtitles")
+        } else {
+            Text(DesktopInterfaceText.value("Vimu searches for subtitles itself, from its menu on the TV."))
+                .font(.footnote)
+                .foregroundStyle(.secondary)
         }
     }
 
@@ -224,6 +255,59 @@ private struct CastSessionSection: View {
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }
+    }
+}
+
+/// The player's subtitles, to add one to the film on the TV. Sending one takes a few seconds.
+private struct CastSubtitleList: View {
+    let controller: CastController
+    let subtitles: [PlaybackSource.Subtitle]
+    @State private var sending: String? = nil
+
+    static func name(_ subtitle: PlaybackSource.Subtitle) -> String {
+        guard let lang = subtitle.lang, !lang.isEmpty else { return DesktopInterfaceText.value("Unknown") }
+        return SubtitleLanguages.name(lang)
+    }
+
+    var body: some View {
+        List {
+            row(nil)
+            ForEach(subtitles, id: \.url) { row($0) }
+            if subtitles.isEmpty {
+                Text(DesktopInterfaceText.value("No subtitles found yet. Harbor looks for them while the title is open."))
+                    .foregroundStyle(.secondary)
+            }
+            if let failure = controller.failure {
+                Text(failure.message).foregroundStyle(.secondary)
+            }
+        }
+        .navigationTitle(DesktopInterfaceText.value("Subtitles"))
+    }
+
+    private func row(_ subtitle: PlaybackSource.Subtitle?) -> some View {
+        Button {
+            sending = subtitle?.url ?? ""
+            Task {
+                await controller.setSubtitle(subtitle)
+                sending = nil
+            }
+        } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(subtitle.map { Self.name($0) } ?? DesktopInterfaceText.value("Off"))
+                    if let title = subtitle?.title, !title.isEmpty {
+                        Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                }
+                Spacer(minLength: 0)
+                if sending == subtitle?.url ?? "" {
+                    ProgressView()
+                } else if controller.subtitle?.url == subtitle?.url {
+                    Image(systemName: "checkmark")
+                }
+            }
+        }
+        .disabled(sending != nil)
     }
 }
 

@@ -59,7 +59,7 @@ final class CastVimuTests: XCTestCase {
         ])
         let client = CastADBClient(stream: stream, key: try CastADBKey.create(permanent: false))
         try await client.connect()
-        let output = try await client.shell(CastVimu.installedCommand)
+        let output = try await client.shell(CastTVPlayer.vimu.installedCommand)
         XCTAssertEqual(output, "package:/data/app/vimu.apk")
         let commands = try stream.sent.map { try CastADBPacket.header(Data($0.prefix(CastADBPacket.headerLength))).packet.command }
         XCTAssertEqual(commands, [CastADBPacket.connect, CastADBPacket.auth, CastADBPacket.open, CastADBPacket.okay, CastADBPacket.close])
@@ -87,6 +87,52 @@ final class CastVimuTests: XCTestCase {
         """
         XCTAssertEqual(CastVimu.parseStatus(output), CastVimu.Status(state: "PLAYING", positionSec: 37))
         XCTAssertNil(CastVimu.parseStatus("100.00 50.00\nSessions Stack - have 0 sessions:"))
+    }
+
+    func testJustPlayerLaunchCommandStartsAtThePosition() {
+        let command = CastJustPlayer.launchCommand(url: "https://cdn.invalid/film?a=1&b=2", title: "Ocean's Eleven", startSeconds: 0)
+        XCTAssertEqual(command, "am start -S -n com.brouken.player/.PlayerActivity -a android.intent.action.VIEW "
+            + "-d 'https://cdn.invalid/film?a=1&b=2' --ei position 0 --es title 'Ocean'\\''s Eleven'")
+    }
+
+    func testJustPlayerSubtitleIsAddedWithCaptionsPutBackAfterwards() {
+        let command = CastJustPlayer.subtitleCommand(url: "https://subs.invalid/file/57133", resume: false)
+        let expected = [
+            "was=$(settings get secure accessibility_captioning_enabled); ",
+            "settings put secure accessibility_captioning_enabled 1; ",
+            "am start -n com.brouken.player/.PlayerActivity -a android.intent.action.VIEW ",
+            "-d 'https://subs.invalid/file/57133' -t 'application/x-subrip'; sleep 4; ",
+            "case $was in 1) ;; null) settings delete secure accessibility_captioning_enabled ;; ",
+            "*) settings put secure accessibility_captioning_enabled \"$was\" ;; esac"
+        ].joined()
+        XCTAssertEqual(command, expected)
+        XCTAssertTrue(CastJustPlayer.subtitleCommand(url: "https://subs.invalid/a.vtt", resume: true).hasSuffix("; input keyevent 126"))
+        XCTAssertEqual(CastJustPlayer.mimeType("https://subs.invalid/a.vtt?x=1"), "text/vtt")
+    }
+
+    func testOnlySubtitlesTheTVCanFetchAreOffered() {
+        func subtitle(_ url: String, _ lang: String) -> PlaybackSource.Subtitle { .init(url: url, lang: lang, id: nil) }
+        let offered = CastJustPlayer.choices([
+            subtitle("https://subs.invalid/en.srt", "eng"),
+            subtitle("file:///tmp/local.srt", "spa"),
+            subtitle("http://127.0.0.1:11470/a.srt", "spa"),
+            subtitle("https://subs.invalid/pack.zip", "spa"),
+            subtitle("https://subs.invalid/es.srt", "spa"),
+            subtitle("https://subs.invalid/es.srt", "spa")
+        ], preferred: ["es"])
+        XCTAssertEqual(offered.map(\.url), ["https://subs.invalid/es.srt", "https://subs.invalid/en.srt"])
+    }
+
+    func testStatusCanBeReadForJustPlayer() {
+        let output = """
+        100.00 50.00
+          Media3 com.brouken.player/ (userId=0)
+            package=com.brouken.player
+            active=true
+            state=PlaybackState {state=2, position=61000, buffered position=70000, speed=1.0, updated=1}
+        """
+        XCTAssertEqual(CastVimu.parseStatus(output, appID: CastJustPlayer.appID), CastVimu.Status(state: "PAUSED", positionSec: 61))
+        XCTAssertNil(CastVimu.parseStatus(output))
     }
 
     func testDebuggingPortAddressesAreAndroidTVs() {

@@ -15,7 +15,7 @@ enum CastPlayerState {
     }
 }
 
-/// Desktop's cast session (`use-cast-session.ts`) for Chromecast, Roku and DLNA renderers, and Vimu on Android TV: the chosen target, polled state,
+/// Desktop's cast session (`use-cast-session.ts`) for Chromecast, Roku and DLNA renderers, and Just Player or Vimu on Android TV: the chosen target, polled state,
 /// and the position to hand back to the local player when the cast stops.
 @MainActor @Observable
 final class CastController {
@@ -46,6 +46,14 @@ final class CastController {
     private(set) var resumePositionSec: Double?
     /// The DLNA master volume shown in the sheet, 0 to 100. Roku has no volume call.
     var volume: Double = 50
+    /// The app that Android TVs are sent to, remembered between casts.
+    var tvPlayer: CastTVPlayer = .justPlayer {
+        didSet { UserDefaults.standard.set(tvPlayer.rawValue, forKey: "harbor.cast.tvPlayer") }
+    }
+    /// The app of the current Android TV cast: the chosen one, or the other when the TV only has that one.
+    private(set) var activePlayer: CastTVPlayer = .justPlayer
+    /// The subtitle sent to Just Player.
+    private(set) var subtitle: PlaybackSource.Subtitle?
 
     @ObservationIgnored private let transport: CastTransport
     @ObservationIgnored private let pollInterval: Duration
@@ -57,12 +65,13 @@ final class CastController {
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var chromecast: CastChromecastSession?
     @ObservationIgnored private var adb: CastADBClient?
-    /// What Vimu was last given, so that a seek can launch it again at the new position.
-    @ObservationIgnored private var vimuMedia: (url: String, title: String?)?
+    /// What the Android TV was last given, so that a seek can launch it again at the new position.
+    @ObservationIgnored private var tvMedia: (url: String, title: String?)?
 
     init(transport: CastTransport = CastURLTransport(), pollInterval: Duration = .seconds(1)) {
         self.transport = transport
         self.pollInterval = pollInterval
+        if let saved = UserDefaults.standard.string(forKey: "harbor.cast.tvPlayer").flatMap(CastTVPlayer.init(rawValue:)) { tvPlayer = saved }
     }
 
     /// Whether a renderer can fetch this source itself. The TV reads the URL, so a local file, a loopback host
@@ -172,7 +181,7 @@ final class CastController {
         var seen = Set<String>()
         var controlURLs = Set<String>()
         let all = first + second
-        // A TV that can run Vimu is offered only that way: its built-in DLNA receiver opens the maker's own player.
+        // A TV reachable over ADB is offered only that way: its built-in DLNA receiver opens the maker's own player.
         let vimuHosts = Set(all.filter { $0.kind == .vimu }.map(\.host))
         return all.filter { target in
             if target.kind == .dlna, vimuHosts.contains(target.host) { return false }
@@ -194,10 +203,11 @@ final class CastController {
         stopPolling()
         // A new cast replaces the previous one, as Desktop's `replace_active_session` does.
         await releaseChromecast()
-        releaseVimu()
+        releaseADB()
         generation += 1
         let current = generation
         selected = target
+        subtitle = nil
         phase = .connecting
         failure = nil
         do {
@@ -211,7 +221,7 @@ final class CastController {
             case .chromecast:
                 try await launchChromecast(target, mediaURL: link, originalURL: source.url, title: title, startSeconds: startSeconds)
             case .vimu:
-                try await launchVimu(target, mediaURL: link, title: title, startSeconds: startSeconds)
+                try await launchTV(target, mediaURL: link, title: title, startSeconds: startSeconds)
             }
         } catch {
             guard current == generation else { return }
@@ -240,7 +250,7 @@ final class CastController {
             case .chromecast:
                 try await chromecastSession().play()
             case .vimu:
-                try await vimu(target, CastVimu.Key.play)
+                try await adbShell(target, CastVimu.Key.play)
             }
         } catch {
             failure = Self.describe(error, deviceName: target.name)
@@ -261,7 +271,7 @@ final class CastController {
             case .chromecast:
                 try await chromecastSession().pause()
             case .vimu:
-                try await vimu(target, CastVimu.Key.pause)
+                try await adbShell(target, CastVimu.Key.pause)
             }
         } catch {
             failure = Self.describe(error, deviceName: target.name)
@@ -285,8 +295,12 @@ final class CastController {
             if target.kind == .chromecast {
                 try await chromecastSession().seek(to: seconds)
             } else if target.kind == .vimu {
-                guard let media = vimuMedia else { return }
-                try await vimu(target, CastVimu.launchCommand(url: media.url, title: media.title, startSeconds: seconds, restart: true))
+                guard let media = tvMedia else { return }
+                try await open(activePlayer, on: target, url: media.url, title: media.title, startSeconds: seconds)
+                // The restart dropped the subtitle, so it is sent again once the film is open.
+                if activePlayer == .justPlayer, let subtitle {
+                    try await adbShell(target, "sleep 3; " + CastJustPlayer.subtitleCommand(url: subtitle.url, resume: true))
+                }
             } else {
                 try await perform(CastDLNA.seekCall(controlURL: target.endpoint, seconds: seconds))
             }
@@ -298,6 +312,24 @@ final class CastController {
         positionSec = seconds
         startTargetSec = seconds
         seekConfirmed = true
+    }
+
+    /// Just Player only: adds the chosen subtitle to the film on the TV. nil restarts the film without one.
+    func setSubtitle(_ value: PlaybackSource.Subtitle?) async {
+        guard let target = selected, target.kind == .vimu, activePlayer == .justPlayer, value?.url != subtitle?.url else { return }
+        failure = nil
+        do {
+            if let value {
+                let reply = try await adbShell(target, CastJustPlayer.subtitleCommand(url: value.url, resume: phase != .paused))
+                guard !reply.contains("Error") else { throw CastProtocolError.vimuRefused }
+            } else if let media = tvMedia {
+                try await open(activePlayer, on: target, url: media.url, title: media.title, startSeconds: positionSec)
+            }
+        } catch {
+            failure = Self.describe(error, deviceName: target.name)
+            return
+        }
+        subtitle = value
     }
 
     /// DLNA and Chromecast, on the speaker or TV. Desktop 0.9.132 has no volume control, so this is an iOS addition.
@@ -329,8 +361,8 @@ final class CastController {
             case .chromecast:
                 await releaseChromecast()
             case .vimu:
-                try await vimu(target, CastVimu.stopCommand)
-                releaseVimu()
+                try await adbShell(target, activePlayer.stopCommand)
+                releaseADB()
             }
         } catch {
             failure = Self.describe(error, deviceName: target.name)
@@ -381,7 +413,8 @@ final class CastController {
                 let transportBody = try await perform(CastDLNA.transportInfoCall(controlURL: target.endpoint))
                 state = CastPlayerState.normalize(CastDLNA.parseTransportState(transportBody))
             case .vimu:
-                guard let status = CastVimu.parseStatus(try await vimu(target, CastVimu.statusCommand)) else { return }
+                let report = try await adbShell(target, CastVimu.statusCommand)
+                guard let status = CastVimu.parseStatus(report, appID: activePlayer.appID) else { return }
                 state = status.state
                 position = status.positionSec
             }
@@ -554,19 +587,34 @@ final class CastController {
         return chromecast
     }
 
-    // MARK: Vimu
+    // MARK: Android TV
 
-    private func launchVimu(_ target: CastTarget, mediaURL: String, title: String?, startSeconds: Double) async throws {
-        let installed = try await vimu(target, CastVimu.installedCommand)
-        guard installed.contains("package:") else { throw CastProtocolError.vimuMissing }
-        let reply = try await vimu(target, CastVimu.launchCommand(url: mediaURL, title: title, startSeconds: startSeconds, restart: true))
+    private func launchTV(_ target: CastTarget, mediaURL: String, title: String?, startSeconds: Double) async throws {
+        var player: CastTVPlayer?
+        for candidate in [tvPlayer] + CastTVPlayer.allCases.filter({ $0 != tvPlayer }) {
+            if try await adbShell(target, candidate.installedCommand).contains("package:") {
+                player = candidate
+                break
+            }
+        }
+        guard let player else { throw CastProtocolError.vimuMissing }
+        try await open(player, on: target, url: mediaURL, title: title, startSeconds: startSeconds)
+        activePlayer = player
+        tvMedia = (mediaURL, title)
+    }
+
+    private func open(_ player: CastTVPlayer, on target: CastTarget, url: String, title: String?, startSeconds: Double) async throws {
+        let command = switch player {
+        case .justPlayer: CastJustPlayer.launchCommand(url: url, title: title, startSeconds: startSeconds)
+        case .vimu: CastVimu.launchCommand(url: url, title: title, startSeconds: startSeconds, restart: true)
+        }
+        let reply = try await adbShell(target, command)
         guard !reply.contains("Error") else { throw CastProtocolError.vimuRefused }
-        vimuMedia = (mediaURL, title)
     }
 
     /// Runs one command on the TV, connecting first if needed. A connection that fails is dropped, so the next one is new.
     @discardableResult
-    private func vimu(_ target: CastTarget, _ command: String) async throws -> String {
+    private func adbShell(_ target: CastTarget, _ command: String) async throws -> String {
         let client: CastADBClient
         if let adb {
             client = adb
@@ -591,7 +639,7 @@ final class CastController {
         }
     }
 
-    private func releaseVimu() {
+    private func releaseADB() {
         adb?.close()
         adb = nil
     }
@@ -650,7 +698,7 @@ final class CastController {
         case .adbNotAuthorized?:
             return Failure(title: "", message: DesktopInterfaceText.value("The TV did not allow Harbor. Cast again, then accept the debugging prompt on the TV and tick Always allow."), steps: [])
         case .vimuMissing?:
-            return Failure(title: "", message: DesktopInterfaceText.value("Vimu Media Player is not installed on this TV."), steps: [])
+            return Failure(title: "", message: DesktopInterfaceText.value("Install Just Player or Vimu Media Player on this TV, then cast again."), steps: [])
         case .rokuBlocked?:
             return Failure(
                 title: DesktopInterfaceText.value("Enable Roku Network Access"),

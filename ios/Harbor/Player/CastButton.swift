@@ -39,10 +39,17 @@ struct PlayerCasting: ViewModifier {
     func body(content: Content) -> some View {
         content
             .sheet(isPresented: $presenting, onDismiss: dismissed) {
-                CastSheet(controller: controller, source: session.source, title: title, startSeconds: state.position, duration: state.duration)
+                CastSheet(controller: controller, source: session.source, title: title, startSeconds: state.position, duration: state.duration,
+                          subtitles: televisionSubtitles)
             }
             .onChange(of: controller.selected != nil) { _, isCasting in castingChanged(isCasting) }
             .onDisappear { Task { await controller.stop() } }
+    }
+
+    /// What the player has found for this title, plus what came with the source.
+    private var televisionSubtitles: [PlaybackSource.Subtitle] {
+        CastJustPlayer.choices((session.source.subtitles ?? []) + state.addonSubtitles,
+                               preferred: SubtitleLanguages.preferredCodes(PlaybackPreferences.shared.options.subtitleLanguage))
     }
 
     /// While the TV plays, the local player stays paused; when the cast stops it resumes where the TV ended.

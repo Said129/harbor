@@ -4442,7 +4442,10 @@
 "Harbor is not allowed to use your local network. Allow it in Settings, then scan again." = "Harbor no tiene permiso para usar tu red local. Actívalo en Ajustes y vuelve a buscar.";
 "This link only works on the connection that asked for it. Open the title again and cast the new link." = "Este enlace solo funciona en la conexión que lo pidió. Vuelve a abrir el título y envía el enlace nuevo.";
 "The TV did not allow Harbor. Cast again, then accept the debugging prompt on the TV and tick Always allow." = "La tele no ha permitido a Harbor. Vuelve a enviar, acepta el aviso de depuración en la tele y marca Permitir siempre.";
-"Vimu Media Player is not installed on this TV." = "Vimu Media Player no está instalado en esta tele.";
+"Player on the TV" = "Reproductor en la tele";
+"Vimu searches for subtitles itself, from its menu on the TV." = "Vimu busca los subtítulos por su cuenta, desde su menú en la tele.";
+"No subtitles found yet. Harbor looks for them while the title is open." = "Aún no hay subtítulos. Harbor los busca mientras el título está abierto.";
+"Install Just Player or Vimu Media Player on this TV, then cast again." = "Instala Just Player o Vimu Media Player en esta tele y vuelve a enviar.";
 "If your TV asks to allow debugging, accept it and tick Always allow." = "Si la tele pide permitir la depuración, acéptalo y marca Permitir siempre.";
 "Use your own Trakt app" = "Usar tu propia app de Trakt";
 "Use this if signing in fails. Create an app at trakt.tv/oauth/applications with the redirect URI urn:ietf:wg:oauth:2.0:oob, then copy its two keys here." = "Úsalo si el inicio de sesión falla. Crea una app en trakt.tv/oauth/applications con la URI de redirección urn:ietf:wg:oauth:2.0:oob y copia aquí sus dos claves.";
