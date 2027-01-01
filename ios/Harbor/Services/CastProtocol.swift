@@ -56,6 +56,8 @@ enum CastProtocolError: Error, Equatable, Sendable {
     case adbNotAuthorized
     case vimuMissing
     case vimuRefused
+    /// The subtitle could not be fetched or handed to the TV.
+    case subtitleUnavailable
 }
 
 /// A renderer Harbor can cast to. `endpoint` is the Roku ECP base (`http://host:8060/`) or the DLNA AVTransport control URL.

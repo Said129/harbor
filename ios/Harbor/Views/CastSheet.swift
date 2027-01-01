@@ -223,6 +223,8 @@ private struct CastSessionSection: View {
             }
             .accessibilityIdentifier("cast-stop")
         }
+        // With the default style a List row fires every button in it, so Pause would also Stop.
+        .buttonStyle(.borderless)
     }
 
     private var seekRow: some View {
@@ -271,6 +273,9 @@ private struct CastSubtitleList: View {
 
     var body: some View {
         List {
+            Text(DesktopInterfaceText.value("This phone sends the subtitle to the TV. If subtitles disappear after going back, choose it again."))
+                .font(.footnote)
+                .foregroundStyle(.secondary)
             row(nil)
             ForEach(subtitles, id: \.url) { row($0) }
             if subtitles.isEmpty {

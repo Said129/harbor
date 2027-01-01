@@ -103,24 +103,36 @@ final class CastVimuTests: XCTestCase {
             "am start -n com.brouken.player/.PlayerActivity -a android.intent.action.VIEW ",
             "-d 'https://subs.invalid/file/57133' -t 'application/x-subrip'; sleep 4; ",
             "case $was in 1) ;; null) settings delete secure accessibility_captioning_enabled ;; ",
-            "*) settings put secure accessibility_captioning_enabled \"$was\" ;; esac"
+            "*) settings put secure accessibility_captioning_enabled \"$was\" ;; esac; input keyevent 127"
         ].joined()
         XCTAssertEqual(command, expected)
         XCTAssertTrue(CastJustPlayer.subtitleCommand(url: "https://subs.invalid/a.vtt", resume: true).hasSuffix("; input keyevent 126"))
         XCTAssertEqual(CastJustPlayer.mimeType("https://subs.invalid/a.vtt?x=1"), "text/vtt")
     }
 
-    func testOnlySubtitlesTheTVCanFetchAreOffered() {
+    func testOnlySubtitlesHarborCanFetchAreOffered() {
         func subtitle(_ url: String, _ lang: String) -> PlaybackSource.Subtitle { .init(url: url, lang: lang, id: nil) }
         let offered = CastJustPlayer.choices([
             subtitle("https://subs.invalid/en.srt", "eng"),
             subtitle("file:///tmp/local.srt", "spa"),
-            subtitle("http://127.0.0.1:11470/a.srt", "spa"),
-            subtitle("https://subs.invalid/pack.zip", "spa"),
             subtitle("https://subs.invalid/es.srt", "spa"),
             subtitle("https://subs.invalid/es.srt", "spa")
         ], preferred: ["es"])
         XCTAssertEqual(offered.map(\.url), ["https://subs.invalid/es.srt", "https://subs.invalid/en.srt"])
+    }
+
+    func testSubtitleServerServesTheFileUnderItsName() async throws {
+        let server = CastSubtitleServer()
+        defer { server.stop() }
+        let body = Data("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHola\n".utf8)
+        let served = try await server.publish(body, language: "es", ext: "vtt")
+        XCTAssertEqual(served.path, "/1/harbor.es.vtt")
+        let base = "http://127.0.0.1:\(served.port)"
+        let (data, response) = try await URLSession.shared.data(from: try XCTUnwrap(URL(string: base + served.path)))
+        XCTAssertEqual(data, body)
+        XCTAssertEqual((response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type"), "text/vtt; charset=utf-8")
+        let (_, missing) = try await URLSession.shared.data(from: try XCTUnwrap(URL(string: base + "/2/harbor.es.vtt")))
+        XCTAssertEqual((missing as? HTTPURLResponse)?.statusCode, 404)
     }
 
     func testStatusCanBeReadForJustPlayer() {

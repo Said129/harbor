@@ -67,6 +67,10 @@ final class CastController {
     @ObservationIgnored private var adb: CastADBClient?
     /// What the Android TV was last given, so that a seek can launch it again at the new position.
     @ObservationIgnored private var tvMedia: (url: String, title: String?)?
+    /// Serves the chosen subtitle to Just Player from this phone, and the address it was last given.
+    @ObservationIgnored private var subtitleServer: CastSubtitleServer?
+    @ObservationIgnored private var subtitleAddress: String?
+    private let subtitleSession = UUID()
 
     init(transport: CastTransport = CastURLTransport(), pollInterval: Duration = .seconds(1)) {
         self.transport = transport
@@ -298,8 +302,8 @@ final class CastController {
                 guard let media = tvMedia else { return }
                 try await open(activePlayer, on: target, url: media.url, title: media.title, startSeconds: seconds)
                 // The restart dropped the subtitle, so it is sent again once the film is open.
-                if activePlayer == .justPlayer, let subtitle {
-                    try await adbShell(target, "sleep 3; " + CastJustPlayer.subtitleCommand(url: subtitle.url, resume: true))
+                if activePlayer == .justPlayer, let subtitleAddress {
+                    try await adbShell(target, "sleep 3; " + CastJustPlayer.subtitleCommand(url: subtitleAddress, resume: true))
                 }
             } else {
                 try await perform(CastDLNA.seekCall(controlURL: target.endpoint, seconds: seconds))
@@ -315,21 +319,48 @@ final class CastController {
     }
 
     /// Just Player only: adds the chosen subtitle to the film on the TV. nil restarts the film without one.
+    /// Choosing the same one again sends it again, for when the TV has lost it.
     func setSubtitle(_ value: PlaybackSource.Subtitle?) async {
-        guard let target = selected, target.kind == .vimu, activePlayer == .justPlayer, value?.url != subtitle?.url else { return }
+        guard let target = selected, target.kind == .vimu, activePlayer == .justPlayer, value != nil || subtitle != nil else { return }
+        let current = generation
         failure = nil
         do {
+            var address: String?
             if let value {
-                let reply = try await adbShell(target, CastJustPlayer.subtitleCommand(url: value.url, resume: phase != .paused))
+                let published = try await publish(value)
+                guard current == generation, selected?.id == target.id else { return }
+                let reply = try await adbShell(target, CastJustPlayer.subtitleCommand(url: published, resume: phase != .paused))
                 guard !reply.contains("Error") else { throw CastProtocolError.vimuRefused }
+                address = published
             } else if let media = tvMedia {
+                let paused = phase == .paused
                 try await open(activePlayer, on: target, url: media.url, title: media.title, startSeconds: positionSec)
+                // Just Player starts playing whatever it opens.
+                if paused { try await adbShell(target, "sleep 3; " + CastVimu.Key.pause) }
             }
+            guard current == generation else { return }
+            subtitle = value
+            subtitleAddress = address
         } catch {
+            guard current == generation else { return }
             failure = Self.describe(error, deviceName: target.name)
-            return
         }
-        subtitle = value
+    }
+
+    /// Fetches the subtitle, unpacked and in UTF-8, and returns where the TV can get it from this phone.
+    private func publish(_ value: PlaybackSource.Subtitle) async throws -> String {
+        do {
+            guard let host = CastDiscovery.localIPv4() else { throw CastProtocolError.subtitleUnavailable }
+            let file = try await SubtitleFileService.shared.download(value, session: subtitleSession)
+            let data = try Data(contentsOf: file.url)
+            await SubtitleFileService.shared.discard(file, session: subtitleSession)
+            let server = subtitleServer ?? CastSubtitleServer()
+            subtitleServer = server
+            let served = try await server.publish(data, language: SubtitleLanguages.normalize(value.lang ?? ""), ext: file.url.pathExtension)
+            return "http://\(host):\(served.port)\(served.path)"
+        } catch {
+            throw CastProtocolError.subtitleUnavailable
+        }
     }
 
     /// DLNA and Chromecast, on the speaker or TV. Desktop 0.9.132 has no volume control, so this is an iOS addition.
@@ -642,6 +673,9 @@ final class CastController {
     private func releaseADB() {
         adb?.close()
         adb = nil
+        subtitleServer?.stop()
+        subtitleServer = nil
+        subtitleAddress = nil
     }
 
     // MARK: HTTP helpers
@@ -699,6 +733,8 @@ final class CastController {
             return Failure(title: "", message: DesktopInterfaceText.value("The TV did not allow Harbor. Cast again, then accept the debugging prompt on the TV and tick Always allow."), steps: [])
         case .vimuMissing?:
             return Failure(title: "", message: DesktopInterfaceText.value("Install Just Player or Vimu Media Player on this TV, then cast again."), steps: [])
+        case .subtitleUnavailable?:
+            return Failure(title: "", message: DesktopInterfaceText.value("Could not send this subtitle to the TV. Try another one."), steps: [])
         case .rokuBlocked?:
             return Failure(
                 title: DesktopInterfaceText.value("Enable Roku Network Access"),

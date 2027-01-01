@@ -30,6 +30,7 @@ enum CastJustPlayer {
 
     /// Adds a subtitle to the film that is open. Just Player only shows one added this way while the TV's captions are on,
     /// and reads that setting as it opens it, so captions are turned on for that moment and then put back as they were.
+    /// It starts playing as it does, so a paused film is paused again.
     static func subtitleCommand(url: String, resume: Bool) -> String {
         var steps = [
             "was=$(settings get \(captions))",
@@ -38,7 +39,7 @@ enum CastJustPlayer {
             "sleep 4",
             "case $was in 1) ;; null) settings delete \(captions) ;; *) settings put \(captions) \"$was\" ;; esac"
         ]
-        if resume { steps.append(CastVimu.Key.play) }
+        steps.append(resume ? CastVimu.Key.play : CastVimu.Key.pause)
         return steps.joined(separator: "; ")
     }
 
@@ -50,13 +51,12 @@ enum CastJustPlayer {
         }
     }
 
-    /// Whether the TV can fetch this subtitle by itself: a web address that needs no key and is not an archive.
+    /// Whether Harbor can fetch this subtitle to hand it to the TV.
     static func canSend(_ subtitle: PlaybackSource.Subtitle) -> Bool {
-        guard subtitle.providerDownload?.requiresKey != true, CastController.canCast(url: subtitle.url, headers: nil) else { return false }
-        return !["zip", "rar", "7z", "gz"].contains(URL(string: subtitle.url)?.pathExtension.lowercased() ?? "")
+        (try? SubtitleFileService.remoteRequest(subtitle.url)) != nil
     }
 
-    /// The subtitles offered for the TV: those it can fetch, each address once, the preferred languages first.
+    /// The subtitles offered for the TV: those Harbor can fetch, each address once, the preferred languages first.
     static func choices(_ subtitles: [PlaybackSource.Subtitle], preferred: [String]) -> [PlaybackSource.Subtitle] {
         func rank(_ subtitle: PlaybackSource.Subtitle) -> Int {
             preferred.firstIndex(of: SubtitleLanguages.normalize(subtitle.lang ?? "")) ?? preferred.count
