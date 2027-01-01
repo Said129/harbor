@@ -89,6 +89,10 @@ private struct CastTargetsSection: View {
                     }
                 }
                 .accessibilityIdentifier("cast-tv-player")
+                if controller.tvPlayer == .vimu {
+                    Toggle(DesktopInterfaceText.value("Pass the film through this phone"), isOn: Bindable(controller).relayThroughPhone)
+                        .accessibilityIdentifier("cast-relay")
+                }
             }
         }
     }
@@ -158,6 +162,11 @@ private struct CastSessionSection: View {
             if let target = controller.selected {
                 Text(sessionLabel(target)).font(.headline)
                 transportRow
+                if controller.relaying {
+                    Text(DesktopInterfaceText.value("The film goes through this phone. Leave it on this Wi-Fi with Harbor open, and press Stop when you finish."))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
                 if target.kind == .vimu, controller.phase == .connecting {
                     Text(DesktopInterfaceText.value("If your TV asks to allow debugging, accept it and tick Always allow."))
                         .font(.footnote)

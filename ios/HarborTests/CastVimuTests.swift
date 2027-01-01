@@ -122,7 +122,7 @@ final class CastVimuTests: XCTestCase {
     }
 
     func testSubtitleServerServesTheFileUnderItsName() async throws {
-        let server = CastSubtitleServer()
+        let server = CastPhoneServer()
         defer { server.stop() }
         let body = Data("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHola\n".utf8)
         let served = try await server.publish(body, language: "es", ext: "vtt")
@@ -133,6 +133,41 @@ final class CastVimuTests: XCTestCase {
         XCTAssertEqual((response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type"), "text/vtt; charset=utf-8")
         let (_, missing) = try await URLSession.shared.data(from: try XCTUnwrap(URL(string: base + "/2/harbor.es.vtt")))
         XCTAssertEqual((missing as? HTTPURLResponse)?.statusCode, 404)
+    }
+
+    func testOnlyEncryptedFilesGoThroughThePhone() {
+        XCTAssertTrue(CastController.canRelay("https://cdn.example/dl/Film.mkv?token=1"))
+        XCTAssertFalse(CastController.canRelay("http://cdn.example/Film.mkv"))
+        XCTAssertFalse(CastController.canRelay("https://cdn.example/live/index.m3u8"))
+    }
+
+    func testRelayAsksForThePartTheTVWants() throws {
+        let source = try XCTUnwrap(URL(string: "https://cdn.example/Film.mkv"))
+        let request = Data("GET /secret/Film.mkv HTTP/1.1\r\nHost: phone\r\nRange: bytes=500-\r\n\r\n".utf8)
+        let upstream = try XCTUnwrap(CastPhoneServer.upstreamRequest(for: request, prefix: "/secret/", source: source))
+        XCTAssertEqual(upstream.url, source)
+        XCTAssertEqual(upstream.httpMethod, "GET")
+        XCTAssertEqual(upstream.value(forHTTPHeaderField: "Range"), "bytes=500-")
+        XCTAssertNil(CastPhoneServer.upstreamRequest(for: request, prefix: "/other/", source: source))
+
+        let reply = try XCTUnwrap(HTTPURLResponse(url: source, statusCode: 206, httpVersion: nil,
+                                                  headerFields: ["Content-Length": "10", "Content-Range": "bytes 500-509/510"]))
+        XCTAssertEqual(String(decoding: CastPhoneServer.relayHeader(reply), as: UTF8.self),
+                       "HTTP/1.1 206 Partial Content\r\nContent-Length: 10\r\nContent-Range: bytes 500-509/510\r\nConnection: close\r\n\r\n")
+    }
+
+    /// One phone server stands in for the film's server, and a second one passes its file on.
+    func testRelayPassesTheWholeFileOn() async throws {
+        let origin = CastPhoneServer()
+        let phone = CastPhoneServer()
+        defer { origin.stop(); phone.stop() }
+        let body = Data((0..<20_000_000).map { UInt8(truncatingIfNeeded: $0) })
+        let file = try await origin.publish(body, language: "es", ext: "srt")
+        let served = try await phone.relay(try XCTUnwrap(URL(string: "http://127.0.0.1:\(file.port)\(file.path)")))
+        XCTAssertTrue(served.path.hasSuffix("/harbor.es.srt"))
+        let (data, response) = try await URLSession.shared.data(from: try XCTUnwrap(URL(string: "http://127.0.0.1:\(served.port)\(served.path)")))
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+        XCTAssertEqual(data, body)
     }
 
     func testStatusCanBeReadForJustPlayer() {

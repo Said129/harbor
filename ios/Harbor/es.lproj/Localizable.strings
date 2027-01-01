@@ -4457,3 +4457,5 @@
 "Remove keys" = "Quitar claves";
 "Your own Trakt app is in use." = "Se está usando tu propia app de Trakt.";
 "Check the two keys: each is a long code without spaces." = "Revisa las dos claves: cada una es un código largo sin espacios.";
+"Pass the film through this phone" = "Pasar la película por este móvil";
+"The film goes through this phone. Leave it on this Wi-Fi with Harbor open, and press Stop when you finish." = "La película pasa por este móvil. Déjalo en esta wifi con Harbor abierto y pulsa Detener al terminar.";

@@ -50,6 +50,12 @@ final class CastController {
     var tvPlayer: CastTVPlayer = .justPlayer {
         didSet { UserDefaults.standard.set(tvPlayer.rawValue, forKey: "harbor.cast.tvPlayer") }
     }
+    /// Whether a film for Vimu is downloaded by this phone and passed on, which spares the TV the decryption.
+    var relayThroughPhone = true {
+        didSet { UserDefaults.standard.set(relayThroughPhone, forKey: "harbor.cast.relay") }
+    }
+    /// The film of the current cast is going through this phone.
+    private(set) var relaying = false
     /// The app of the current Android TV cast: the chosen one, or the other when the TV only has that one.
     private(set) var activePlayer: CastTVPlayer = .justPlayer
     /// The subtitle sent to Just Player.
@@ -67,8 +73,11 @@ final class CastController {
     @ObservationIgnored private var adb: CastADBClient?
     /// What the Android TV was last given, so that a seek can launch it again at the new position.
     @ObservationIgnored private var tvMedia: (url: String, title: String?)?
-    /// Serves the chosen subtitle to Just Player from this phone, and the address it was last given.
-    @ObservationIgnored private var subtitleServer: CastSubtitleServer?
+    /// Serves the chosen subtitle to Just Player, or the film to Vimu, from this phone.
+    @ObservationIgnored private var phoneServer: CastPhoneServer?
+    /// Keeps Harbor running off screen while the film goes through it.
+    @ObservationIgnored private let backgroundAudio = CastBackgroundAudio()
+    /// The subtitle address Just Player was last given.
     @ObservationIgnored private var subtitleAddress: String?
     private let subtitleSession = UUID()
 
@@ -76,6 +85,7 @@ final class CastController {
         self.transport = transport
         self.pollInterval = pollInterval
         if let saved = UserDefaults.standard.string(forKey: "harbor.cast.tvPlayer").flatMap(CastTVPlayer.init(rawValue:)) { tvPlayer = saved }
+        if let saved = UserDefaults.standard.object(forKey: "harbor.cast.relay") as? Bool { relayThroughPhone = saved }
     }
 
     /// Whether a renderer can fetch this source itself. The TV reads the URL, so a local file, a loopback host
@@ -354,8 +364,8 @@ final class CastController {
             let file = try await SubtitleFileService.shared.download(value, session: subtitleSession)
             let data = try Data(contentsOf: file.url)
             await SubtitleFileService.shared.discard(file, session: subtitleSession)
-            let server = subtitleServer ?? CastSubtitleServer()
-            subtitleServer = server
+            let server = phoneServer ?? CastPhoneServer()
+            phoneServer = server
             let served = try await server.publish(data, language: SubtitleLanguages.normalize(value.lang ?? ""), ext: file.url.pathExtension)
             return "http://\(host):\(served.port)\(served.path)"
         } catch {
@@ -629,9 +639,28 @@ final class CastController {
             }
         }
         guard let player else { throw CastProtocolError.vimuMissing }
-        try await open(player, on: target, url: mediaURL, title: title, startSeconds: startSeconds)
+        var media = mediaURL
+        if player == .vimu, relayThroughPhone, let address = await relayAddress(mediaURL) { media = address }
+        try await open(player, on: target, url: media, title: title, startSeconds: startSeconds)
         activePlayer = player
-        tvMedia = (mediaURL, title)
+        tvMedia = (media, title)
+        relaying = media != mediaURL
+        if relaying { backgroundAudio.start() }
+    }
+
+    /// Where this phone passes the film on, or nil when the TV has to fetch it itself.
+    private func relayAddress(_ url: String) async -> String? {
+        guard Self.canRelay(url), let source = URL(string: url), let host = CastDiscovery.localIPv4() else { return nil }
+        let server = phoneServer ?? CastPhoneServer()
+        phoneServer = server
+        guard let served = try? await server.relay(source) else { return nil }
+        return "http://\(host):\(served.port)\(served.path)"
+    }
+
+    /// Only an encrypted file is worth passing on, and a playlist would not find its parts at this phone's address.
+    nonisolated static func canRelay(_ url: String) -> Bool {
+        guard let parsed = URL(string: url), parsed.scheme?.lowercased() == "https" else { return false }
+        return parsed.pathExtension.lowercased() != "m3u8"
     }
 
     private func open(_ player: CastTVPlayer, on target: CastTarget, url: String, title: String?, startSeconds: Double) async throws {
@@ -673,9 +702,11 @@ final class CastController {
     private func releaseADB() {
         adb?.close()
         adb = nil
-        subtitleServer?.stop()
-        subtitleServer = nil
+        phoneServer?.stop()
+        phoneServer = nil
         subtitleAddress = nil
+        backgroundAudio.stop()
+        relaying = false
     }
 
     // MARK: HTTP helpers
