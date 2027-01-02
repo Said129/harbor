@@ -131,6 +131,8 @@ struct MangaServer: Codable, Equatable, Sendable {
     var username = ""
     var password = ""
     var id: String { EBookShelf.hash(base + "|" + username) }
+    /// The server inside Harbor, whose password changes with every launch and is not saved.
+    var isEmbedded: Bool { base == MangaLocalServer.base && username == MangaLocalServer.username }
     var authorization: String? { username.isEmpty ? nil : "Basic " + Data((username + ":" + password).utf8).base64EncodedString() }
     static func normalized(_ raw: String, username: String, password: String) throws -> Self {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -170,11 +172,15 @@ final class MangaConnection {
         self.owner = owner
         do { server = try KeychainStore().read(key, as: MangaServer.self); ready = true }
         catch { self.error = "No se pudo recuperar la conexión de Manga. La configuración se conserva." }
+        if server?.isEmbedded == true { server = MangaLocalServer.available ? MangaLocalServer.server : nil }
     }
     func save(_ value: MangaServer?) throws {
         guard ready else { throw HarborError(code: "manga-store") }
-        if let value { try KeychainStore().write(value, key: key) }
-        else { try KeychainStore().remove(key) }
+        if var stored = value {
+            if stored.isEmbedded { stored.password = "" }
+            try KeychainStore().write(stored, key: key)
+        } else { try KeychainStore().remove(key) }
+        MangaLocalServer.chosen = value?.isEmbedded == true
         server = value
     }
 }

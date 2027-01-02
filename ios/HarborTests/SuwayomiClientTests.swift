@@ -37,6 +37,14 @@ final class SuwayomiClientTests: XCTestCase {
         XCTAssertEqual(MangaExtensionFilter.name("es"), "Español")
         XCTAssertEqual(MangaExtensionFilter.name("all"), "Multilingüe")
     }
+    func testOnlyTheServerInsideHarborIsTreatedAsItsOwn() throws {
+        XCTAssertTrue(MangaLocalServer.server.isEmbedded)
+        XCTAssertFalse(try server().isEmbedded)
+        XCTAssertFalse(try MangaServer.normalized(MangaLocalServer.base, username: "", password: "").isEmbedded)
+        // The test app does not carry the server: nothing about it is offered or started.
+        XCTAssertFalse(MangaLocalServer.available)
+        XCTAssertFalse(MangaLocalServer.chosen)
+    }
     func testAnAddressWithoutSchemeIsHTTP() throws {
         let server = try MangaServer.normalized("192.168.1.20:4567", username: "", password: "")
         XCTAssertEqual(server.base, "http://192.168.1.20:4567")

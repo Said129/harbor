@@ -367,6 +367,8 @@ actor SuwayomiClient {
     /// A request to the server with the person's sign-in. Suwayomi's "UI Login" refuses the password as it is and wants a token
     /// that lasts a few minutes, so one is asked for when a request is turned down, and the request is made again.
     private func send(_ request: URLRequest, limit: Int) async throws -> Data {
+        // The server inside Harbor may still be starting.
+        if server.isEmbedded { try await MangaLocalServer.shared.ready() }
         var request = request
         var signedIn = false
         while true {

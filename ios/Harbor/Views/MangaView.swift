@@ -580,6 +580,7 @@ struct MangaConnectionView: View {
     var body: some View {
         NavigationStack {
             Form {
+                if MangaLocalServer.available { localServer }
                 Section("Suwayomi") {
                     TextField("URL del servidor", text: $base).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
                     TextField("Usuario (opcional)", text: $username).textInputAutocapitalization(.never).autocorrectionDisabled().textContentType(.username)
@@ -593,8 +594,25 @@ struct MangaConnectionView: View {
                     if connection.server != nil { Button("Desconectar", role: .destructive) { do { try connection.save(nil); dismiss() } catch { self.error = safeMessage(error) } }.disabled(busy) }
                 }
             }.navigationTitle("Conexión Manga").toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Listo") { dismiss() }.disabled(busy) } }
-                .onAppear { if let server = connection.server { base = server.base; username = server.username; password = server.password } }
+                .onAppear { if let server = connection.server, !server.isEmbedded { base = server.base; username = server.username; password = server.password } }
         }
+    }
+    private var localServer: some View {
+        Section {
+            if connection.server?.isEmbedded == true { Label("En uso", systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
+            else { Button(busy ? "Encendiendo…" : "Usar el servidor de Harbor") { Task { await useLocalServer() } }.disabled(busy || !connection.ready) }
+        } header: { Text("Sin ordenador") } footer: {
+            Text("Suwayomi funciona dentro de Harbor. Tarda unos segundos en encenderse y usa memoria mientras Harbor está abierto. Añade tus repositorios en Extensiones.")
+        }
+    }
+    private func useLocalServer() async {
+        busy = true; error = nil; connected = nil; defer { busy = false }
+        do {
+            try await MangaLocalServer.shared.ready()
+            try Task.checkCancellation()
+            try connection.save(MangaLocalServer.server)
+            base = ""; username = ""; password = ""
+        } catch { self.error = safeMessage(error) }
     }
     private func save() async {
         busy = true; error = nil; connected = nil; defer { busy = false }

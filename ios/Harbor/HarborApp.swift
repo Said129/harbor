@@ -74,7 +74,11 @@ struct HarborApp: App {
     }
     private var lifecycle: some View {
         persistence
-                .task { _ = profileForeground.observe(active: scenePhase == .active); await model.start() }
+                .task {
+                    // The Manga server inside Harbor takes a while to start: begin before it is asked for.
+                    if MangaLocalServer.chosen { Task { try? await MangaLocalServer.shared.ready() } }
+                    _ = profileForeground.observe(active: scenePhase == .active); await model.start()
+                }
                 .onChange(of: scenePhase) { _, phase in
                     if profileForeground.observe(active: phase == .active) { model.requestProfilePromptOnReturn() }
                     if phase == .background { model.plugins.runtime?.sweep(trimIdle: true) }

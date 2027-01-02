@@ -1259,6 +1259,20 @@ jobs:
           set -euo pipefail
           xcrun simctl shutdown "$IOS_SIMULATOR" || true
           xcodebuild -project ios/Harbor.xcodeproj -scheme Harbor -configuration Release -destination 'generic/platform=iOS' -derivedDataPath ios/build/DeviceData -clonedSourcePackagesDirPath ios/build/SourcePackages CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build 2>&1 | tee ios/build/logs/device.log
+      - name: Add the Manga server to the iPhone app
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.validation_only == false && inputs.validation_scope != 'stable-tablet-rotation' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # HarborJava.framework (OpenJDK and Suwayomi for iOS), as built on the probe/java-ios branch: its run and checksum.
+          # The app loads it when it is there; simulator builds do not carry it. GitHub keeps the file for 90 days.
+          HARBOR_JAVA_RUN: "53333022925"
+          HARBOR_JAVA_SHA256: "28c24e98c9bd44c2ba6d45f0293ccb218fb0a8ebb7b469e6578bbf579d14ce71"
+        run: |
+          set -euo pipefail
+          gh run download "$HARBOR_JAVA_RUN" --repo "$GITHUB_REPOSITORY" --name harbor-java --dir ios/build/java
+          echo "$HARBOR_JAVA_SHA256  ios/build/java/HarborJava.framework.zip" | shasum -a 256 -c -
+          unzip -q ios/build/java/HarborJava.framework.zip -d ios/build/DeviceData/Build/Products/Release-iphoneos/Harbor.app/Frameworks
       - name: Package and verify unsigned iPhone IPA
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.validation_only == false && inputs.validation_scope != 'stable-tablet-rotation' }}
         shell: bash
