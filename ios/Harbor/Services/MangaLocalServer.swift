@@ -58,7 +58,8 @@ actor MangaLocalServer {
 
     private func end() { failed = true }
 
-    private func answer() async throws {
+    /// Returns once the server answers. iOS closes its port while Harbor is suspended; it opens it again in a moment.
+    func answer() async throws {
         guard let url = URL(string: Self.base + "/api/v1/settings/about") else { throw HarborError(code: "manga-local-server") }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5)
         request.setValue(Self.server.authorization, forHTTPHeaderField: "Authorization")

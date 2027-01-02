@@ -1266,8 +1266,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           # HarborJava.framework (OpenJDK and Suwayomi for iOS), as built on the probe/java-ios branch: its run and checksum.
           # The app loads it when it is there; simulator builds do not carry it. GitHub keeps the file for 90 days.
-          HARBOR_JAVA_RUN: "53333022925"
-          HARBOR_JAVA_SHA256: "28c24e98c9bd44c2ba6d45f0293ccb218fb0a8ebb7b469e6578bbf579d14ce71"
+          HARBOR_JAVA_RUN: "53337019863"
+          HARBOR_JAVA_SHA256: "2a48b798b256787787aefba4ffba6e681cfc7238a2738c64f30b7e92b0ff558d"
         run: |
           set -euo pipefail
           gh run download "$HARBOR_JAVA_RUN" --repo "$GITHUB_REPOSITORY" --name harbor-java --dir ios/build/java

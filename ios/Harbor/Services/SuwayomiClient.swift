@@ -370,7 +370,7 @@ actor SuwayomiClient {
         // The server inside Harbor may still be starting.
         if server.isEmbedded { try await MangaLocalServer.shared.ready() }
         var request = request
-        var signedIn = false
+        var signedIn = false, waitedForPort = false
         while true {
             let used = token
             request.setValue(used.map { "Bearer " + $0 } ?? server.authorization, forHTTPHeaderField: "Authorization")
@@ -378,6 +378,11 @@ actor SuwayomiClient {
                 let data = try await receive(request, limit: limit)
                 if request.url?.path.hasSuffix("/api/graphql") == true, Self.refused(data) { throw HarborError(code: "manga-authorization") }
                 return data
+            } catch let error as HarborError where error.code == "manga-port-closed" {
+                // Nothing reached the server inside Harbor, so the same request can be made again.
+                if waitedForPort { throw HarborError(code: "manga-network") }
+                try await MangaLocalServer.shared.answer()
+                waitedForPort = true
             } catch let error as HarborError where error.code == "manga-authorization" && !server.username.isEmpty {
                 if signedIn { throw HarborError(code: "manga-login-mode") }
                 // Another request may have signed in while this one was waiting.
@@ -419,6 +424,7 @@ actor SuwayomiClient {
         } catch is CancellationError { throw CancellationError() }
         catch let error as URLError where error.code == .cancelled { throw CancellationError() }
         catch let error as HarborError { throw error }
+        catch let error as URLError where error.code == .cannotConnectToHost && server.isEmbedded { throw HarborError(code: "manga-port-closed") }
         catch { throw HarborError(code: "manga-network") }
     }
     nonisolated private static func digits(_ value: String) -> Bool { !value.isEmpty && value.utf8.allSatisfy { (48...57).contains($0) } }
