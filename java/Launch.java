@@ -2,6 +2,7 @@ import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import java.util.Base64;
 import java.util.prefs.Preferences;
 import java.util.regex.Pattern;
 
@@ -18,17 +19,20 @@ public class Launch {
     /** The app's memory in bytes, which only the phone can tell. */
     private static native long footprint();
 
-    public static void main(String[] args) {
-        run(args[0], args[1]);
+    private static String authorization = "";
+
+    public static void main(String[] args) throws Exception {
+        run(args[0], args[1], args[2]);
         System.exit(0);
     }
 
-    public static void run(String bundle, String work) {
+    public static void run(String home, String work, String password) {
         long all = System.nanoTime();
         OUT.println("· Java " + System.getProperty("java.version") + " · " + System.getProperty("os.name") + " " + System.getProperty("os.arch")
             + " · memoria máxima " + Runtime.getRuntime().maxMemory() / 1048576 + " MB");
+        authorization = "Basic " + Base64.getEncoder().encodeToString((HarborServer.USER + ":" + password).getBytes(StandardCharsets.UTF_8));
         try {
-            start(work);
+            start(home, work, password);
             ask();
         } catch (Throwable error) {
             OUT.println("FALLO " + error);
@@ -37,42 +41,13 @@ public class Launch {
         OUT.println("FIN · total " + seconds(all) + memory());
     }
 
-    private static void start(String work) throws Exception {
-        String prefix = "suwayomi.tachidesk.config.server.";
-        Path root = Files.createDirectories(Path.of(work, "suwayomi"));
-        System.setProperty(prefix + "rootDir", root.toString());
-        System.setProperty(prefix + "ip", "127.0.0.1");
-        System.setProperty(prefix + "port", "4567");
-        System.setProperty(prefix + "systemTrayEnabled", "false");
-        System.setProperty(prefix + "initialOpenInBrowserEnabled", "false");
-        System.setProperty(prefix + "kcefEnabled", "false");
-        System.setProperty(prefix + "webUIEnabled", "false");
-        // Before anything asks for a preference: Java's own store does not work on the phone.
-        System.setProperty("java.util.prefs.PreferencesFactory", "FilePrefs$Factory");
-        System.setProperty("harbor.prefs", root.resolve("prefs").toString());
-        step("Guardar preferencias", () -> {
-            var node = Preferences.userRoot().node("harbor/prueba");
-            node.put("guardado", "sí");
-            node.flush();
-            if (!node.get("guardado", "no").equals("sí") || !Files.exists(root.resolve("prefs/user/n-harbor/n-prueba/values.properties")))
-                throw new IllegalStateException("no se guardaron");
-            return "";
-        });
+    private static void start(String home, String work, String password) throws Exception {
         OUT.println("· Arrancando Suwayomi...");
         long begin = System.nanoTime();
-        var main = Class.forName("suwayomi.tachidesk.MainKt").getMethod("main", String[].class);
-        var thread = new Thread(null, () -> {
-            try {
-                main.invoke(null, (Object) new String[0]);
-            } catch (Throwable error) {
-                crashed = error.getCause() == null ? error : error.getCause();
-                crashed.printStackTrace();
-            }
-        }, "suwayomi", 4 * 1024 * 1024);
-        thread.start();
+        HarborServer.run(home, work, password);
         long next = 15;
         while (true) {
-            if (crashed != null) throw new IllegalStateException("Suwayomi no arrancó", crashed);
+            if (HarborServer.failure != null) throw new IllegalStateException("Suwayomi no arrancó", HarborServer.failure);
             try {
                 // The plain web API answers as soon as the server is up; GraphQL finishes getting ready after it.
                 get("/api/v1/settings/about");
@@ -88,6 +63,14 @@ public class Launch {
             }
         }
         OUT.println("BIEN  Suwayomi encendido: " + seconds(begin) + memory());
+        step("Guardar preferencias", () -> {
+            var node = Preferences.userRoot().node("harbor/prueba");
+            node.put("guardado", "sí");
+            node.flush();
+            if (!node.get("guardado", "no").equals("sí") || !Files.exists(Path.of(work, "suwayomi/prefs/user/n-harbor/n-prueba/values.properties")))
+                throw new IllegalStateException("no se guardaron");
+            return "";
+        });
     }
 
     private static void ask() throws Exception {
@@ -156,6 +139,7 @@ public class Launch {
     private static String gql(String query) throws IOException {
         var connection = (HttpURLConnection) URI.create(SERVER + "/api/graphql").toURL().openConnection();
         connection.setRequestMethod("POST");
+        connection.setRequestProperty("Authorization", authorization);
         connection.setRequestProperty("Content-Type", "application/json");
         connection.setConnectTimeout(2_000);
         connection.setReadTimeout(300_000);
@@ -186,6 +170,7 @@ public class Launch {
 
     private static String get(String path) throws IOException {
         var connection = (HttpURLConnection) URI.create(SERVER + path).toURL().openConnection();
+        connection.setRequestProperty("Authorization", authorization);
         connection.setReadTimeout(300_000);
         try (var in = connection.getInputStream()) {
             return connection.getContentType() + ", " + in.readAllBytes().length / 1024 + " KB";

@@ -1,9 +1,8 @@
-// Starts a Java virtual machine inside an iOS app, runs Probe and shows what it says.
+// Loads HarborJava.framework the way Harbor will, starts the server in it and shows what Launch says.
 // Everything Java and the VM print goes to a file, so a crash still leaves its last words for the next launch.
 #import <UIKit/UIKit.h>
 #include <fcntl.h>
-#include <jni.h>
-#include <mach/mach.h>
+#include <dlfcn.h>
 #include <pthread.h>
 #include <unistd.h>
 
@@ -12,63 +11,28 @@ static NSString *Documents(void) {
 }
 static NSString *LogPath(void) { return [Documents() stringByAppendingPathComponent:@"prueba-java.txt"]; }
 
-// The memory iOS counts against the app.
-static jlong Footprint(JNIEnv *env, jclass cls) {
-    task_vm_info_data_t info;
-    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
-    return task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&info, &count) == KERN_SUCCESS ? (jlong)info.phys_footprint : 0;
-}
+typedef int (*HarborJavaStart)(const char *, const char *, const char *, const char *, const char *);
+static NSString *const Password = @"prueba";
 
-// "Probe" tries Java itself; "Launch" starts the Suwayomi server. One of them per launch of the app.
-static void *RunJava(void *name) {
+static void *RunJava(void *unused) {
     @autoreleasepool {
         int file = open(LogPath().fileSystemRepresentation, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND, 0644);
         dup2(file, STDOUT_FILENO);
         dup2(file, STDERR_FILENO);
         setvbuf(stdout, NULL, _IONBF, 0);
 
-        // The server writes some files next to wherever it is: the app's own folder is the only writable place.
-        chdir(Documents().fileSystemRepresentation);
-        NSString *bundle = NSBundle.mainBundle.bundlePath;
-        NSArray<NSString *> *flags = @[
-            [NSString stringWithFormat:@"-Djava.class.path=%@/probe.jar:%@/Suwayomi-Server.jar", bundle, bundle],
-            @"-Dstdout.encoding=UTF-8", @"-Dstderr.encoding=UTF-8",
-            @"--enable-native-access=ALL-UNNAMED", @"--sun-misc-unsafe-memory-access=allow",
-            [@"-Djava.io.tmpdir=" stringByAppendingString:NSTemporaryDirectory()],
-            [@"-Duser.home=" stringByAppendingString:Documents()],
-            @"-Djava.awt.headless=true",
-            @"-Xms16m", @"-Xmx384m", @"-Xss2m",
-            @"-XX:CompressedClassSpaceSize=128m", @"-XX:ReservedCodeCacheSize=32m",
-            @"-XX:+UseSerialGC", @"-XX:-UsePerfData",
-        ];
-        JavaVMOption options[24];
-        for (NSUInteger i = 0; i < flags.count; i++) options[i] = (JavaVMOption){ strdup(flags[i].UTF8String), NULL };
-        JavaVMInitArgs args = { JNI_VERSION_21, (jint)flags.count, options, JNI_TRUE };
-
         printf("Arrancando Java...\n");
-        NSDate *start = NSDate.date;
-        JavaVM *vm = NULL;
-        JNIEnv *env = NULL;
-        jint result = JNI_CreateJavaVM(&vm, (void **)&env, &args);
-        if (result != JNI_OK) {
-            printf("FALLO Java no arrancó (error %d)\n", result);
+        NSString *bundle = NSBundle.mainBundle.bundlePath;
+        NSString *framework = [bundle stringByAppendingPathComponent:@"Frameworks/HarborJava.framework/HarborJava"];
+        void *library = dlopen(framework.fileSystemRepresentation, RTLD_NOW);
+        HarborJavaStart start = library ? (HarborJavaStart)dlsym(library, "harbor_java_start") : NULL;
+        if (!start) {
+            printf("FALLO no se pudo cargar HarborJava: %s\n", dlerror());
             return NULL;
         }
-        printf("BIEN  Java arrancado: %.2f s\n", -start.timeIntervalSinceNow);
-
-        jclass probe = (*env)->FindClass(env, (const char *)name);
-        if (probe && strcmp((const char *)name, "Launch") == 0) {
-            JNINativeMethod footprint = { "footprint", "()J", (void *)Footprint };
-            (*env)->RegisterNatives(env, probe, &footprint, 1);
-        }
-        jmethodID run = probe ? (*env)->GetStaticMethodID(env, probe, "run", "(Ljava/lang/String;Ljava/lang/String;)V") : NULL;
-        if (run) {
-            (*env)->CallStaticVoidMethod(env, probe, run,
-                (*env)->NewStringUTF(env, bundle.UTF8String), (*env)->NewStringUTF(env, Documents().UTF8String));
-        }
-        if ((*env)->ExceptionCheck(env)) (*env)->ExceptionDescribe(env);
-        // The VM stays alive: a process can only create one.
-        (*vm)->DetachCurrentThread(vm);
+        int result = start("Launch", [bundle stringByAppendingPathComponent:@"probe.jar"].fileSystemRepresentation,
+            Documents().fileSystemRepresentation, NSTemporaryDirectory().fileSystemRepresentation, Password.UTF8String);
+        if (result != 0) printf("FALLO Java devolvió el error %d\n", result);
     }
     return NULL;
 }
@@ -78,8 +42,8 @@ static void *RunJava(void *name) {
 
 @implementation ProbeController {
     UITextView *_text;
-    UIButton *_start;
     UIButton *_server;
+    NSString *_later;
     NSTimer *_timer;
 }
 
@@ -97,9 +61,8 @@ static void *RunJava(void *name) {
     _text = [UITextView new];
     _text.editable = NO;
     _text.font = [UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightRegular];
-    _start = [self button:@"Probar Java" action:@selector(startJava)];
     _server = [self button:@"Probar Suwayomi" action:@selector(startServer)];
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[_server, _start, [self button:@"Copiar resultado" action:@selector(copyResult)], _text]];
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[_server, [self button:@"¿Sigue encendido?" action:@selector(ask)], [self button:@"Copiar resultado" action:@selector(copyResult)], _text]];
     stack.axis = UILayoutConstraintAxisVertical;
     stack.spacing = 12;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
@@ -139,24 +102,41 @@ static void *RunJava(void *name) {
 - (void)show {
     NSData *data = [NSData dataWithContentsOfFile:LogPath()];
     NSString *log = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] ?: [[NSString alloc] initWithData:data encoding:NSISOLatin1StringEncoding] : nil;
-    _text.text = log.length ? [self report:log] : @"Pulsa «Probar Suwayomi». Deja la app abierta y en pantalla hasta que salga FIN.";
+    NSString *report = log.length ? [self report:log] : @"Pulsa «Probar Suwayomi». Deja la app abierta y en pantalla hasta que salga FIN.";
+    _text.text = _later ? [NSString stringWithFormat:@"%@\n\n--- después ---\n%@", report, _later] : report;
 }
 
-- (void)startJava { [self start:"Probe"]; }
-- (void)startServer { [self start:"Launch"]; }
-
-- (void)start:(const char *)name {
-    _start.enabled = NO;
+- (void)startServer {
     _server.enabled = NO;
     UIApplication.sharedApplication.idleTimerDisabled = YES;
     pthread_attr_t attributes;
     pthread_attr_init(&attributes);
     pthread_attr_setstacksize(&attributes, 8 * 1024 * 1024);
     pthread_t thread;
-    pthread_create(&thread, &attributes, RunJava, (void *)name);
+    pthread_create(&thread, &attributes, RunJava, NULL);
     pthread_attr_destroy(&attributes);
     __weak typeof(self) weak = self;
     _timer = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *timer) { [weak show]; }];
+}
+
+// For after leaving the app or locking the phone: does the server still answer?
+- (void)ask {
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:@"http://127.0.0.1:4567/api/v1/settings/about"]];
+    request.timeoutInterval = 20;
+    NSString *account = [[[@"harbor:" stringByAppendingString:Password] dataUsingEncoding:NSUTF8StringEncoding] base64EncodedStringWithOptions:0];
+    [request setValue:[@"Basic " stringByAppendingString:account] forHTTPHeaderField:@"Authorization"];
+    NSDate *begin = NSDate.date;
+    __weak typeof(self) weak = self;
+    [[NSURLSession.sharedSession dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        NSString *line = error ? [@"FALLO el servidor no contesta: " stringByAppendingString:error.localizedDescription]
+            : [NSString stringWithFormat:@"BIEN  contesta (%ld) en %.2f s", (long)((NSHTTPURLResponse *)response).statusCode, -begin.timeIntervalSinceNow];
+        dispatch_async(dispatch_get_main_queue(), ^{ [weak append:line]; });
+    }] resume];
+}
+
+- (void)append:(NSString *)line {
+    _later = _later ? [_later stringByAppendingFormat:@"\n%@", line] : line;
+    [self show];
 }
 
 - (void)copyResult {
