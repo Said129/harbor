@@ -81,6 +81,7 @@ struct HarborError: Error, LocalizedError, Sendable {
         case "manga-connection": "Conecta el servidor Suwayomi de este manga para abrirlo."
         case "manga-network": "No se pudo conectar con Suwayomi. Comprueba el servidor y la red."
         case "manga-authorization": "Suwayomi ha rechazado el acceso. Comprueba el usuario y la contraseña."
+        case "manga-login-mode": "Harbor no admite el tipo de inicio de sesión de este servidor. Cámbialo en Suwayomi a Basic Auth o UI Login."
         case "manga-protocol": "Suwayomi no devolvió los datos esperados. Comprueba la versión y sus extensiones."
         case "manga-pages": "Suwayomi no pudo obtener las páginas de este capítulo. Prueba de nuevo desde su fuente."
         case "sports-catalog": "No se pudo cargar la lista de ligas de Sports."

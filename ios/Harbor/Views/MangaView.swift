@@ -616,6 +616,8 @@ struct MangaConnectionView: View {
             return DesktopInterfaceText.value("No Suwayomi server at this address")
         case .unsupported:
             return DesktopInterfaceText.value("This server responded but is not supported")
+        case .loginMode:
+            return DesktopInterfaceText.value("Harbor cannot sign in this way. Set the server's authentication to Basic Auth or UI Login.")
         case .unreachable:
             return DesktopInterfaceText.value("Could not reach this server")
         }

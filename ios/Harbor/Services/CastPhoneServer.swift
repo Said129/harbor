@@ -180,12 +180,19 @@ private final class CastRelay: NSObject, URLSessionDataDelegate, @unchecked Send
     /// How much may wait to be sent to the TV before the download is held, and when it goes on again.
     private static let most = 8 << 20
     private static let least = 2 << 20
+    /// How many times in a row the film's server is asked again without a single byte arriving.
+    private static let attempts = 5
 
     private let connection: NWConnection
     private let request: URLRequest
     private let queue: DispatchQueue
     private let ended: (CastRelay) -> Void
+    private var session: URLSession?
     private var task: URLSessionDataTask?
+    /// The TV has its header, and these bytes of the file are still to be passed on. nil when the server gave no length.
+    private var answered = false
+    private var owed: Range<Int64>?
+    private var failures = 0
     private var waiting = 0
     private var held = false
     private var finishing = false
@@ -204,34 +211,60 @@ private final class CastRelay: NSObject, URLSessionDataDelegate, @unchecked Send
         let callbacks = OperationQueue()
         callbacks.underlyingQueue = queue
         callbacks.maxConcurrentOperationCount = 1
-        let session = URLSession(configuration: configuration, delegate: self, delegateQueue: callbacks)
-        task = session.dataTask(with: request)
+        session = URLSession(configuration: configuration, delegate: self, delegateQueue: callbacks)
+        ask()
+    }
+
+    /// Asks for the film, or, after the download broke off, for the part that is still owed.
+    private func ask() {
+        guard !closed else { return }
+        var next = request
+        if let owed { next.setValue("bytes=\(owed.lowerBound)-\(owed.upperBound - 1)", forHTTPHeaderField: "Range") }
+        held = false
+        task = session?.dataTask(with: next)
         task?.resume()
-        session.finishTasksAndInvalidate()
+    }
+
+    /// The bytes of the file that a reply carries.
+    private static func span(of reply: HTTPURLResponse) -> Range<Int64>? {
+        if reply.statusCode == 200 { return reply.expectedContentLength >= 0 ? 0..<reply.expectedContentLength : nil }
+        guard reply.statusCode == 206, let text = reply.value(forHTTPHeaderField: "Content-Range") else { return nil }
+        let numbers = text.split { !$0.isNumber }.compactMap { Int64($0) }
+        guard numbers.count >= 2, numbers[0] <= numbers[1] else { return nil }
+        return numbers[0]..<(numbers[1] + 1)
     }
 
     func close() {
         guard !closed else { return }
         closed = true
-        task?.cancel()
+        session?.invalidateAndCancel()
+        session = nil
         connection.cancel()
         ended(self)
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-        guard !closed, let reply = response as? HTTPURLResponse else {
+        guard !closed, dataTask === task, let reply = response as? HTTPURLResponse else {
             completionHandler(.cancel)
-            close()
             return
         }
+        // The TV already has its header, so a later reply only counts if it goes on from the right byte.
+        if answered {
+            completionHandler(Self.span(of: reply)?.lowerBound == owed?.lowerBound ? .allow : .cancel)
+            return
+        }
+        answered = true
         let headerOnly = request.httpMethod == "HEAD" || reply.statusCode >= 300
+        if !headerOnly { owed = Self.span(of: reply) }
         send(CastPhoneServer.relayHeader(reply), last: headerOnly)
         completionHandler(headerOnly ? .cancel : .allow)
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        guard !closed else { return }
+        guard !closed, dataTask === task else { return }
+        failures = 0
+        if let left = owed { owed = min(left.lowerBound + Int64(data.count), left.upperBound)..<left.upperBound }
         send(data, last: false)
         // A paused or slower TV must not make the phone keep the film in memory.
         if !held, waiting > Self.most {
@@ -241,8 +274,17 @@ private final class CastRelay: NSObject, URLSessionDataDelegate, @unchecked Send
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        guard !closed, !finishing else { return }
-        if error == nil { send(nil, last: true) } else { close() }
+        guard !closed, !finishing, task === self.task else { return }
+        if answered, owed?.isEmpty ?? (error == nil) {
+            send(nil, last: true)
+        } else if !answered || owed != nil, failures < Self.attempts {
+            // A server can drop a long download, above all one held back while the TV catches up.
+            failures += 1
+            self.task = nil
+            queue.asyncAfter(deadline: .now() + 1) { self.ask() }
+        } else {
+            close()
+        }
     }
 
     private func send(_ data: Data?, last: Bool) {

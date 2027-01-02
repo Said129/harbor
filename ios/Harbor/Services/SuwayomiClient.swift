@@ -10,6 +10,8 @@ private final class MangaRedirectPolicy: NSObject, URLSessionTaskDelegate, @unch
 /// Desktop's ProbeReason: why a Suwayomi server test failed.
 enum MangaProbeFailure: String, Sendable {
     case auth, notFound, unsupported, unreachable
+    /// The server signs people in a way that takes neither the password nor a token.
+    case loginMode
     /// Desktop's classifyFailure: no response, 401/403, 404, anything else.
     static func classify(status: Int?) -> MangaProbeFailure {
         guard let status else { return .unreachable }
@@ -31,12 +33,13 @@ actor SuwayomiClient {
     let server: MangaServer
     private let session: URLSession
     private var graphql: Bool?
+    /// The token of Suwayomi's "UI Login", once the server has asked for it.
+    private var token: String?
     private var progressTail: Task<Void, Error>?
     private var progressGeneration = UUID()
     private let images = NSCache<NSString, NSData>()
-    init(server: MangaServer) {
+    init(server: MangaServer, configuration: URLSessionConfiguration = .ephemeral) {
         self.server = server
-        let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false; configuration.httpCookieStorage = nil; configuration.urlCache = nil
         configuration.httpMaximumConnectionsPerHost = 4
         session = URLSession(configuration: configuration, delegate: MangaRedirectPolicy(), delegateQueue: nil)
@@ -63,7 +66,19 @@ actor SuwayomiClient {
     }
     /// Desktop's testConnection: About over GraphQL or REST first; on failure the About status tells the reason apart.
     func probe() async -> MangaServerProbe {
-        if let about = try? await aboutInfo() { return MangaServerProbe(name: about.name, version: about.version, failure: nil) }
+        if let about = try? await aboutInfo() {
+            // The server tells anyone its version, so something that needs the sign-in is asked for too.
+            do { _ = try await sources() } catch {
+                let failure: MangaProbeFailure
+                switch (error as? HarborError)?.code {
+                case "manga-login-mode": failure = .loginMode
+                case "manga-authorization": failure = .auth
+                default: failure = .unsupported
+                }
+                return MangaServerProbe(name: nil, version: nil, failure: failure)
+            }
+            return MangaServerProbe(name: about.name, version: about.version, failure: nil)
+        }
         let status = await aboutStatus()
         return MangaServerProbe(name: nil, version: nil, failure: MangaProbeFailure.classify(status: status))
     }
@@ -170,7 +185,13 @@ actor SuwayomiClient {
         if graphql == true {
             let data = try await gql("query { manga(id: \(id)) { id title author artist description sourceId initialized } }")
             if data["manga"]["initialized"] == .bool(false) {
-                value = try await gql("mutation { fetchMangaAndChapters(input: { id: \(id), fetchManga: true, fetchChapters: false }) { manga { id title author artist description sourceId } } }")["fetchMangaAndChapters"]["manga"]
+                let fetched = try? await gql("mutation { fetchMangaAndChapters(input: { id: \(id), fetchManga: true, fetchChapters: false }) { manga { id title author artist description sourceId } } }")["fetchMangaAndChapters"]["manga"]
+                if let fetched { value = fetched }
+                else {
+                    // Older servers only have fetchManga.
+                    try Task.checkCancellation()
+                    value = try await gql("mutation { fetchManga(input: { id: \(id) }) { manga { id title author artist description sourceId } } }")["fetchManga"]["manga"]
+                }
             } else { value = data["manga"] }
         } else { value = try await json("/api/v1/manga/\(id)/full") }
         guard let result = book(value, source: value["sourceId"].mangaID ?? input.sourceID ?? "") else { throw HarborError(code: "manga-protocol") }
@@ -228,23 +249,27 @@ actor SuwayomiClient {
         if graphql == nil { _ = try await sources() }
         if graphql == true {
             let data = try await gql("mutation($id: String!) { updateExtension(input: { id: $id, patch: { \(action): true } }) { extension { pkgName isInstalled } } }", variables: ["id": .string(entry.id)])
-            guard data["updateExtension"]["extension"]["pkgName"].string != nil else { throw HarborError(code: "manga-protocol") }
+            // An obsolete extension is gone once uninstalled, and the server then has nothing to describe.
+            let payload = data["updateExtension"]
+            guard case .object = payload, action == "uninstall" || payload["extension"]["pkgName"].string != nil else { throw HarborError(code: "manga-protocol") }
         } else { _ = try await bytes("/api/v1/extension/\(action)/\(entry.id)", limit: 1024 * 1024) }
     }
-    func chapters(_ book: MangaBook) async throws -> [MangaChapter] {
+    /// The server's saved list, which it only updates for its library. `refresh` asks the source again.
+    func chapters(_ book: MangaBook, refresh: Bool = false) async throws -> [MangaChapter] {
         let id = try remoteID(book)
         if graphql == nil { _ = try await sources() }
         let values: [JSONValue]
         if graphql == true {
-            let cached = try await gql("query { chapters(condition: { mangaId: \(id) }) { nodes { id name chapterNumber scanlator pageCount isRead lastPageRead } } }")["chapters"]["nodes"]
-            if !cached.array.isEmpty { values = cached.array }
+            var cached: [JSONValue] = []
+            if !refresh { cached = try await gql("query { chapters(condition: { mangaId: \(id) }) { nodes { id name chapterNumber scanlator pageCount isRead lastPageRead } } }")["chapters"]["nodes"].array }
+            if !cached.isEmpty { values = cached }
             else {
                 let response = try await gql("mutation { fetchChapters(input: { mangaId: \(id) }) { chapters { id name chapterNumber scanlator pageCount isRead lastPageRead } } }")
                 guard case .array(let nodes) = response["fetchChapters"]["chapters"] else { throw HarborError(code: "manga-protocol") }
                 values = nodes
             }
         } else {
-            let response = try await json("/api/v1/manga/\(id)/chapters")
+            let response = try await json("/api/v1/manga/\(id)/chapters" + (refresh ? "?onlineFetch=true" : ""))
             guard case .array(let nodes) = response else { throw HarborError(code: "manga-protocol") }
             values = nodes
         }
@@ -286,13 +311,15 @@ actor SuwayomiClient {
     private func sendProgress(_ book: MangaBook, chapter: MangaChapter, page: Int, completed: Bool) async throws {
         let id = try remoteID(book)
         guard Self.digits(chapter.id) else { throw HarborError(code: "manga-protocol") }
-        if chapter.graphql, let number = Int64(chapter.id) {
+        // A GraphQL id is not a REST chapter index, so a refused update is not sent again over REST: it would mark another chapter.
+        if chapter.graphql {
+            guard let number = Int64(chapter.id) else { throw HarborError(code: "manga-protocol") }
             // Never send false: opening an earlier page must not unfinish a chapter.
             let patch = completed ? "isRead: true, lastPageRead: $last" : "lastPageRead: $last"
-            let data = try? await gql("mutation($id: Int!, $last: Int!) { updateChapter(input: { id: $id, patch: { \(patch) } }) { chapter { id } } }", variables: ["id": .integer(number), "last": .integer(Int64(max(0, page)))])
-            if data?["updateChapter"]["chapter"]["id"].mangaID != nil { return }
+            let data = try await gql("mutation($id: Int!, $last: Int!) { updateChapter(input: { id: $id, patch: { \(patch) } }) { chapter { id } } }", variables: ["id": .integer(number), "last": .integer(Int64(max(0, page)))])
+            guard data["updateChapter"]["chapter"]["id"].mangaID != nil else { throw HarborError(code: "manga-protocol") }
+            return
         }
-        // Desktop's pushChapterProgress: when GraphQL does not accept the update, the REST PATCH uses the same key.
         let body = "lastPageRead=\(max(0, page))" + (completed ? "&read=true" : "")
         _ = try await bytes("/api/v1/manga/\(id)/chapter/\(chapter.id)", method: "PATCH", body: Data(body.utf8), contentType: "application/x-www-form-urlencoded", limit: 1024 * 1024)
     }
@@ -301,8 +328,10 @@ actor SuwayomiClient {
         if let cached = images.object(forKey: key) { return cached as Data }
         var request = URLRequest(url: url, timeoutInterval: 40)
         request.setValue("image/*", forHTTPHeaderField: "Accept")
-        if let base = URL(string: server.base), MangaServer.sameOrigin(base, url) { request.setValue(server.authorization, forHTTPHeaderField: "Authorization") }
-        let data = try await receive(request, limit: 32 * 1024 * 1024)
+        let own = URL(string: server.base).map { MangaServer.sameOrigin($0, url) } ?? false
+        let limit = 32 * 1024 * 1024
+        let data: Data
+        if own { data = try await send(request, limit: limit) } else { data = try await receive(request, limit: limit) }
         images.setObject(data as NSData, forKey: key, cost: data.count)
         return data
     }
@@ -331,10 +360,48 @@ actor SuwayomiClient {
     private func bytes(_ path: String, method: String = "GET", body: Data? = nil, contentType: String = "application/json", limit: Int) async throws -> Data {
         var request = URLRequest(url: try server.url(path), timeoutInterval: 45)
         request.httpMethod = method; request.httpBody = body
-        request.setValue(server.authorization, forHTTPHeaderField: "Authorization")
         request.setValue(contentType, forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        return try await receive(request, limit: limit)
+        return try await send(request, limit: limit)
+    }
+    /// A request to the server with the person's sign-in. Suwayomi's "UI Login" refuses the password as it is and wants a token
+    /// that lasts a few minutes, so one is asked for when a request is turned down, and the request is made again.
+    private func send(_ request: URLRequest, limit: Int) async throws -> Data {
+        var request = request
+        var signedIn = false
+        while true {
+            let used = token
+            request.setValue(used.map { "Bearer " + $0 } ?? server.authorization, forHTTPHeaderField: "Authorization")
+            do {
+                let data = try await receive(request, limit: limit)
+                if request.url?.path.hasSuffix("/api/graphql") == true, Self.refused(data) { throw HarborError(code: "manga-authorization") }
+                return data
+            } catch let error as HarborError where error.code == "manga-authorization" && !server.username.isEmpty {
+                if signedIn { throw HarborError(code: "manga-login-mode") }
+                // Another request may have signed in while this one was waiting.
+                if token == used { try await signIn() }
+                signedIn = true
+            }
+        }
+    }
+    private func signIn() async throws {
+        var request = URLRequest(url: try server.url("/api/graphql"), timeoutInterval: 45)
+        request.httpMethod = "POST"
+        request.httpBody = try JSONEncoder().encode(JSONValue.object([
+            "query": .string("mutation($username: String!, $password: String!) { login(input: { username: $username, password: $password }) { accessToken } }"),
+            "variables": .object(["username": .string(server.username), "password": .string(server.password)]),
+        ]))
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let data = try await receive(request, limit: 64 * 1024)
+        let reply = try? JSONDecoder().decode(JSONValue.self, from: data)
+        guard let issued = reply?["data"]["login"]["accessToken"].string, !issued.isEmpty else { throw HarborError(code: "manga-authorization") }
+        token = issued
+    }
+    /// GraphQL turns a request down inside a successful reply. Such a reply is short.
+    nonisolated private static func refused(_ data: Data) -> Bool {
+        guard data.count < 16_384, let reply = try? JSONDecoder().decode(JSONValue.self, from: data) else { return false }
+        return reply["errors"].array.contains { $0["message"].string?.hasSuffix("Unauthorized") == true }
     }
     private func receive(_ request: URLRequest, limit: Int) async throws -> Data {
         do {
@@ -352,7 +419,7 @@ actor SuwayomiClient {
         catch { throw HarborError(code: "manga-network") }
     }
     nonisolated private static func digits(_ value: String) -> Bool { !value.isEmpty && value.utf8.allSatisfy { (48...57).contains($0) } }
-    nonisolated private static func authorizationError(_ error: Error) -> Bool { (error as? HarborError)?.code == "manga-authorization" || error is CancellationError }
+    nonisolated private static func authorizationError(_ error: Error) -> Bool { ["manga-authorization", "manga-login-mode"].contains((error as? HarborError)?.code ?? "") || error is CancellationError }
 }
 
 private extension JSONValue {

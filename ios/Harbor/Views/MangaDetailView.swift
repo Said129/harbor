@@ -50,7 +50,8 @@ struct MangaDetailView: View {
                 }
                 .padding(.horizontal, 20)
             }.padding(.bottom, 24)
-        }.background(HarborTheme.background).foregroundStyle(HarborTheme.ink).navigationTitle("").navigationBarTitleDisplayMode(.inline)
+        }.refreshable { await load(refresh: true) }
+        .background(HarborTheme.background).foregroundStyle(HarborTheme.ink).navigationTitle("").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) {
                 if let app { CustomListMembershipButton(app: app, item: CustomListItem.input(displayed)) }
             }; ToolbarItem(placement: .topBarTrailing) {
@@ -123,7 +124,7 @@ struct MangaDetailView: View {
         do { var record = shelf.record(book) ?? MangaRecord(book: displayed); record.book = displayed; try shelf.save(record) }
         catch { self.error = safeMessage(error) }
     }
-    private func load() async {
+    private func load(refresh: Bool = false) async {
         loading = true; error = nil; defer { loading = false }
         do {
             if book.pluginID != nil {
@@ -139,7 +140,7 @@ struct MangaDetailView: View {
                 do { detail = try await client.detail(book) }
                 catch is CancellationError { return }
                 catch { self.error = safeMessage(error) }
-                chapters = try await client.chapters(book)
+                chapters = try await client.chapters(book, refresh: refresh)
             }
         } catch is CancellationError { return }
         catch { self.error = safeMessage(error) }

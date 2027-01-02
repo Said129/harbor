@@ -1,3 +1,4 @@
+import Network
 import XCTest
 @testable import Harbor
 
@@ -167,6 +168,42 @@ final class CastVimuTests: XCTestCase {
         XCTAssertTrue(served.path.hasSuffix("/harbor.es.srt"))
         let (data, response) = try await URLSession.shared.data(from: try XCTUnwrap(URL(string: "http://127.0.0.1:\(served.port)\(served.path)")))
         XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+        XCTAssertEqual(data, body)
+    }
+
+    func testRelayGoesOnWhenTheServerHangsUp() async throws {
+        let body = Data((0..<4_000_000).map { UInt8(truncatingIfNeeded: $0 % 251) })
+        let origin = try NWListener(using: .tcp, on: .any)
+        // Sends half the file and hangs up; asked for a part, it sends that part.
+        origin.newConnectionHandler = { connection in
+            connection.start(queue: .global())
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 4_096) { data, _, _, _ in
+                let request = String(decoding: data ?? Data(), as: UTF8.self).lowercased()
+                var reply: Data
+                if let range = request.range(of: "range: bytes="),
+                   let start = Int(request[range.upperBound...].prefix { $0.isNumber }) {
+                    reply = Data(("HTTP/1.1 206 Partial Content\r\nContent-Length: \(body.count - start)\r\n"
+                        + "Content-Range: bytes \(start)-\(body.count - 1)/\(body.count)\r\nConnection: close\r\n\r\n").utf8)
+                    reply.append(body.dropFirst(start))
+                } else {
+                    reply = Data("HTTP/1.1 200 OK\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n".utf8)
+                    reply.append(body.prefix(body.count / 2))
+                }
+                connection.send(content: reply, contentContext: .finalMessage, isComplete: true,
+                                completion: .contentProcessed { _ in connection.cancel() })
+            }
+        }
+        let port: UInt16 = try await withCheckedThrowingContinuation { continuation in
+            origin.stateUpdateHandler = { [weak origin] state in
+                if case .ready = state, let port = origin?.port { continuation.resume(returning: port.rawValue) }
+                if case .failed(let error) = state { continuation.resume(throwing: error) }
+            }
+            origin.start(queue: .global())
+        }
+        let phone = CastPhoneServer()
+        defer { phone.stop(); origin.cancel() }
+        let served = try await phone.relay(try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)/film.mkv")))
+        let (data, _) = try await URLSession.shared.data(from: try XCTUnwrap(URL(string: "http://127.0.0.1:\(served.port)\(served.path)")))
         XCTAssertEqual(data, body)
     }
 

@@ -4459,3 +4459,4 @@
 "Check the two keys: each is a long code without spaces." = "Revisa las dos claves: cada una es un código largo sin espacios.";
 "Pass the film through this phone" = "Pasar la película por este móvil";
 "The film goes through this phone. Leave it on this Wi-Fi with Harbor open, and press Stop when you finish." = "La película pasa por este móvil. Déjalo en esta wifi con Harbor abierto y pulsa Detener al terminar.";
+"Harbor cannot sign in this way. Set the server's authentication to Basic Auth or UI Login." = "Harbor no puede iniciar sesión de esta forma. Cambia la autenticación del servidor a Basic Auth o UI Login.";

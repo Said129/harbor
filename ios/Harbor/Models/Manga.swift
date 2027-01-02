@@ -93,7 +93,10 @@ struct MangaServer: Codable, Equatable, Sendable {
     var id: String { EBookShelf.hash(base + "|" + username) }
     var authorization: String? { username.isEmpty ? nil : "Basic " + Data((username + ":" + password).utf8).base64EncodedString() }
     static func normalized(_ raw: String, username: String, password: String) throws -> Self {
-        guard var url = URLComponents(string: raw.trimmingCharacters(in: .whitespacesAndNewlines)), ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host?.isEmpty == false, url.user == nil, url.password == nil, url.query == nil, url.fragment == nil else { throw HarborError(code: "manga-server-url") }
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        // "192.168.1.20:4567" is how the address of a home server is usually written.
+        if !text.isEmpty, !text.contains("://") { text = "http://" + text }
+        guard var url = URLComponents(string: text), ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host?.isEmpty == false, url.user == nil, url.password == nil, url.query == nil, url.fragment == nil else { throw HarborError(code: "manga-server-url") }
         var path = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         var changed = true
         while changed {

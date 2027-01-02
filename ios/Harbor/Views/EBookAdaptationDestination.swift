@@ -58,7 +58,7 @@ struct EBookAdaptationDestination: View {
         do {
             if item["kind"].string == "manga" {
                 let connection = MangaConnection(owner: app.personalOwner)
-                let remote = connection.server.map(SuwayomiClient.init(server:)); server = remote
+                let remote = connection.server.map { SuwayomiClient(server: $0) }; server = remote
                 let rows = try await manager.resolveMangaAdaptation(item, book: book, client: next, server: remote, includeAdult: UserDefaults.standard.bool(forKey: "manga.adultSources"))
                 try Task.checkCancellation(); guard app.pluginExecutionScope == scope else { return }; manga = rows
             } else {
