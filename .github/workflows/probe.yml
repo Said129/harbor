@@ -20,8 +20,8 @@ env:
 
 jobs:
   ipa:
-    # Apple silicon: JDK 27 no longer ships for Intel Macs.
-    runs-on: macos-26
+    # The Intel host, like Harbor's own build: Apple silicon runners were not being handed out. It cross-compiles for the phone.
+    runs-on: macos-15-intel
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
@@ -36,7 +36,8 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '27'
+          # No JDK 27 is published for Intel Macs; the recipe also boots from 26 and builds the rest itself.
+          java-version: '26'
 
       - name: Build the Java runtime for iPhone
         if: steps.runtime.outputs.cache-hit != 'true'
