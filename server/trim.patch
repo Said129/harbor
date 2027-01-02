@@ -1,0 +1,56 @@
+diff --git a/server/src/main/kotlin/suwayomi/tachidesk/graphql/server/TachideskGraphQLSchema.kt b/server/src/main/kotlin/suwayomi/tachidesk/graphql/server/TachideskGraphQLSchema.kt
+index 88ccd51..fcae9b6 100644
+--- a/server/src/main/kotlin/suwayomi/tachidesk/graphql/server/TachideskGraphQLSchema.kt
++++ b/server/src/main/kotlin/suwayomi/tachidesk/graphql/server/TachideskGraphQLSchema.kt
+@@ -101,50 +101,23 @@ object GraphQLSchemaProvider {
+                     ),
+                 queries =
+                     listOf(
+-                        TopLevelObject(BackupQuery()),
+                         TopLevelObject(CategoryQuery()),
+                         TopLevelObject(ChapterQuery()),
+-                        TopLevelObject(DownloadQuery()),
+                         TopLevelObject(ExtensionQuery()),
+                         TopLevelObject(ExtensionStoreQuery()),
+                         TopLevelObject(InfoQuery()),
+-                        TopLevelObject(KoreaderSyncQuery()),
+                         TopLevelObject(MangaQuery()),
+-                        TopLevelObject(MetaQuery()),
+-                        TopLevelObject(SettingsQuery()),
+                         TopLevelObject(SourceQuery()),
+-                        TopLevelObject(SyncQuery()),
+-                        TopLevelObject(TrackQuery()),
+-                        TopLevelObject(UpdateQuery()),
+                     ),
+                 mutations =
+                     listOf(
+-                        TopLevelObject(BackupMutation()),
+-                        TopLevelObject(CategoryMutation()),
+                         TopLevelObject(ChapterMutation()),
+-                        TopLevelObject(DownloadMutation()),
+                         TopLevelObject(ExtensionMutation()),
+                         TopLevelObject(ExtensionStoreMutation()),
+-                        TopLevelObject(ImageMutation()),
+-                        TopLevelObject(InfoMutation()),
+-                        TopLevelObject(KoreaderSyncMutation()),
+                         TopLevelObject(MangaMutation()),
+-                        TopLevelObject(MetaMutation()),
+-                        TopLevelObject(SettingsMutation()),
+-                        TopLevelObject(SyncMutation()),
+                         TopLevelObject(SourceMutation()),
+-                        TopLevelObject(TrackMutation()),
+-                        TopLevelObject(UpdateMutation()),
+-                        TopLevelObject(UserMutation()),
+-                        TopLevelObject(WebviewMutation()),
+-                    ),
+-                subscriptions =
+-                    listOf(
+-                        TopLevelObject(DownloadSubscription()),
+-                        TopLevelObject(InfoSubscription()),
+-                        TopLevelObject(SyncSubscription()),
+-                        TopLevelObject(UpdateSubscription()),
+                     ),
++                subscriptions = emptyList(),
+             )
+         }
+ 

@@ -1,0 +1,28 @@
+diff --git a/server/server-config/src/main/kotlin/suwayomi/tachidesk/server/util/Platform.kt b/server/server-config/src/main/kotlin/suwayomi/tachidesk/server/util/Platform.kt
+index 0837698..e8d5f0a 100644
+--- a/server/server-config/src/main/kotlin/suwayomi/tachidesk/server/util/Platform.kt
++++ b/server/server-config/src/main/kotlin/suwayomi/tachidesk/server/util/Platform.kt
+@@ -158,7 +158,8 @@ sealed class OS(
+     private fun matches(value: String): Boolean = aliases.any { value.startsWith(it, ignoreCase = true) }
+ 
+     protected fun runCommand(vararg command: String): List<String> {
+-        val process = ProcessBuilder(*command).start()
++        // iOS does not let an app start another program.
++        val process = runCatching { ProcessBuilder(*command).start() }.getOrNull() ?: return emptyList()
+ 
+         if (process.waitFor() != 0) {
+             return emptyList()
+diff --git a/server/src/main/kotlin/suwayomi/tachidesk/graphql/controller/GraphQLController.kt b/server/src/main/kotlin/suwayomi/tachidesk/graphql/controller/GraphQLController.kt
+index 0204bd6..d29cb51 100644
+--- a/server/src/main/kotlin/suwayomi/tachidesk/graphql/controller/GraphQLController.kt
++++ b/server/src/main/kotlin/suwayomi/tachidesk/graphql/controller/GraphQLController.kt
+@@ -19,7 +19,8 @@ import suwayomi.tachidesk.server.serverConfig
+ import kotlin.io.path.inputStream
+ 
+ object GraphQLController {
+-    private val server = TachideskGraphQLServer.create()
++    // Generating the schema takes seconds; the REST API does not wait for it. Main still starts it right away.
++    private val server by lazy { TachideskGraphQLServer.create() }
+ 
+     /** execute graphql query */
+     fun execute(ctx: Context) {

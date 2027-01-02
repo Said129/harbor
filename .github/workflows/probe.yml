@@ -19,11 +19,42 @@ env:
   RECIPE_COMMIT: 3419b7a39841edbccdf58ba0a301340d76e73f6d
   # What the server was seen to load on a computer, and what those need.
   MODULES: java.base java.logging java.management jdk.unsupported java.sql java.naming java.xml java.prefs java.desktop jdk.management jdk.zipfs jdk.net java.xml.crypto java.security.sasl java.security.jgss java.transaction.xa java.datatransfer java.compiler java.scripting java.net.http
-  SERVER_JAR: https://github.com/Suwayomi/Suwayomi-Server/releases/download/v2.4.2373/Suwayomi-Server-v2.4.2373.jar
-  SERVER_SHA256: dd05d523cc785b7acf90c9feac0bc84c53d5fb3af5ab2a33653646e2076e5217
+  # Suwayomi v2.4.2373, built here with server/*.patch.
+  SERVER_COMMIT: 9f8cc818b5df6d0e7e10e0de415903635d2c04de
 
 jobs:
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: '25'
+
+      - name: Build Suwayomi with and without the smaller GraphQL
+        run: |
+          # The whole commit history, without old file contents: the version number counts commits.
+          git clone -q --filter=blob:none --branch v2.4.2373 https://github.com/Suwayomi/Suwayomi-Server.git suwayomi
+          test "$(git -C suwayomi rev-parse HEAD)" = "$SERVER_COMMIT"
+          mkdir jars
+          for patch in ios trim; do
+            git -C suwayomi apply "$PWD/server/$patch.patch"
+            (cd suwayomi && ProductBuildType=Stable ./gradlew :server:shadowJar --console=plain -q)
+            cp suwayomi/server/build/*.jar "jars/server-$patch.jar"
+          done
+          ls -l jars
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-jars
+          path: jars/
+          retention-days: 30
+
   ipa:
+    needs: server
     # The Intel host, like Harbor's own build: Apple silicon runners were not being handed out. It cross-compiles for the phone.
     runs-on: macos-15-intel
     timeout-minutes: 240
@@ -93,10 +124,13 @@ jobs:
           java -cp out/probe.jar Probe "$PWD/out" "$PWD/out/work" | tee out/mac.txt
           ! grep -q '^FALLO' out/mac.txt
 
-      - name: Get the Suwayomi server
-        run: |
-          curl -sSfL -o Suwayomi-Server.jar "$SERVER_JAR"
-          echo "$SERVER_SHA256  Suwayomi-Server.jar" | shasum -a 256 -c -
+      - uses: actions/download-artifact@v4
+        with:
+          name: server-jars
+          path: jars
+
+      - name: Use the smaller server
+        run: cp jars/server-trim.jar Suwayomi-Server.jar
 
       - name: Start it here first
         run: |

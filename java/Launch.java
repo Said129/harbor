@@ -74,7 +74,8 @@ public class Launch {
         while (true) {
             if (crashed != null) throw new IllegalStateException("Suwayomi no arrancó", crashed);
             try {
-                gql("query { aboutServer { version } }");
+                // The plain web API answers as soon as the server is up; GraphQL finishes getting ready after it.
+                get("/api/v1/settings/about");
                 break;
             } catch (IOException waiting) {
                 long elapsed = (System.nanoTime() - begin) / 1_000_000_000;
@@ -90,6 +91,10 @@ public class Launch {
     }
 
     private static void ask() throws Exception {
+        step("GraphQL listo", () -> {
+            checked(gql("query { aboutServer { name version } }"));
+            return "";
+        });
         step("Añadir Keiyoushi", () -> {
             var reply = gql("query { extensionStores { nodes { indexUrl } } }");
             if (!reply.contains("keiyoushi"))
