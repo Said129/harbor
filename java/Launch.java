@@ -2,6 +2,7 @@ import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import java.util.prefs.Preferences;
 import java.util.regex.Pattern;
 
 /**
@@ -46,6 +47,17 @@ public class Launch {
         System.setProperty(prefix + "initialOpenInBrowserEnabled", "false");
         System.setProperty(prefix + "kcefEnabled", "false");
         System.setProperty(prefix + "webUIEnabled", "false");
+        // Before anything asks for a preference: Java's own store does not work on the phone.
+        System.setProperty("java.util.prefs.PreferencesFactory", "FilePrefs$Factory");
+        System.setProperty("harbor.prefs", root.resolve("prefs").toString());
+        step("Guardar preferencias", () -> {
+            var node = Preferences.userRoot().node("harbor/prueba");
+            node.put("guardado", "sí");
+            node.flush();
+            if (!node.get("guardado", "no").equals("sí") || !Files.exists(root.resolve("prefs/user/n-harbor/n-prueba/values.properties")))
+                throw new IllegalStateException("no se guardaron");
+            return "";
+        });
         OUT.println("· Arrancando Suwayomi...");
         long begin = System.nanoTime();
         var main = Class.forName("suwayomi.tachidesk.MainKt").getMethod("main", String[].class);

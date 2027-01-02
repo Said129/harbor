@@ -84,7 +84,7 @@ jobs:
       - name: Compile the test program
         run: |
           mkdir -p out/probe out/plugin
-          javac --release 21 -d out/probe java/Probe.java java/Launch.java
+          javac --release 21 -d out/probe java/Probe.java java/Launch.java java/FilePrefs.java
           javac --release 21 -d out/plugin java/Plugin.java
           jar --create --file out/probe.jar --main-class Probe -C out/probe .
           jar --create --file out/plugin.jar -C out/plugin .
@@ -104,6 +104,7 @@ jobs:
           java -Xmx384m -cp out/probe.jar:Suwayomi-Server.jar Launch "$PWD/out" "$PWD/out/server" > out/server.log 2>&1 || true
           grep -E '^(BIEN|FALLO|FIN|· )' out/server.log || true
           grep -q '^BIEN  Suwayomi encendido' out/server.log || { tail -40 out/server.log; exit 1; }
+          grep -q '^BIEN  Guardar preferencias' out/server.log
 
       - name: Build the app
         run: |
