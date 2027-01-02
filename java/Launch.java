@@ -121,6 +121,13 @@ public class Launch {
             checked(gql("mutation { fetchSourceManga(input: { source: \"" + source[0] + "\", type: LATEST, page: 1 }) { mangas { id } } }"));
             return "";
         });
+        // What is done after iOS closes the port, tried with the port still open.
+        step("Cerrar y reabrir el puerto", () -> {
+            var reopen = (Runnable) Class.forName("suwayomi.tachidesk.server.JavalinSetup").getField("reopen").get(null);
+            reopen.run();
+            get("/api/v1/settings/about");
+            return "";
+        });
         OUT.println("· El servidor sigue encendido mientras la app esté abierta.");
     }
 

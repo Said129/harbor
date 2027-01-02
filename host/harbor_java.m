@@ -4,6 +4,7 @@
 #include <dlfcn.h>
 #include <jni.h>
 #include <mach/mach.h>
+#include <signal.h>
 #include <unistd.h>
 
 // The memory iOS counts against the app, for a class that wants to report it.
@@ -48,6 +49,8 @@ int harbor_java_start(const char *mainClass, const char *extraClassPath, const c
         JNIEnv *env = NULL;
         jint result = JNI_CreateJavaVM(&vm, (void **)&env, &args);
         if (result != JNI_OK) return result;
+        // iOS sends SIGPIPE when it has taken a suspended app's sockets away. The error the call returns is enough.
+        signal(SIGPIPE, SIG_IGN);
 
         int status = 0;
         jclass type = (*env)->FindClass(env, mainClass);

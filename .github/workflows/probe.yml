@@ -66,7 +66,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: runtime
-          key: java-ios-server-${{ env.JDK_COMMIT }}-${{ env.RECIPE_COMMIT }}-embedded
+          key: java-ios-server-${{ env.JDK_COMMIT }}-${{ env.RECIPE_COMMIT }}-embedded-pc
 
       - uses: actions/setup-java@v4
         with:
@@ -107,6 +107,15 @@ jobs:
           both = "+#if defined(__ANDROID__) || defined(__IOS__)\n"
           assert text.count("+#ifdef __ANDROID__\n") == 3 and text.count("+#if defined(__ANDROID__)\n") == 1
           patch.write_text(text.replace("+#ifdef __ANDROID__\n", both).replace("+#if defined(__ANDROID__)\n", both))
+          # Java's signal handler asks where the interrupted thread was before it looks at which signal came, and this
+          # port answers "do not call me" and aborts: iOS sends SIGPIPE to a suspended app whose sockets it took away.
+          zero = pathlib.Path("jdk/src/hotspot/os_cpu/bsd_zero/os_bsd_zero.cpp")
+          text = zero.read_text()
+          old = "address os::Posix::ucontext_get_pc(const ucontext_t* uc) {\n  ShouldNotCallThis();\n  return nullptr;\n}\n"
+          assert text.count(old) == 1
+          zero.write_text(text.replace(old, "address os::Posix::ucontext_get_pc(const ucontext_t* uc) {\n"
+              "#if defined(__APPLE__) && defined(AARCH64)\n  return (address)uc->uc_mcontext->__ss.__pc;\n"
+              "#else\n  ShouldNotCallThis();\n  return nullptr;\n#endif\n}\n"))
           PY
           BOOT_JDK="$JAVA_HOME" recipe/build.sh ios-device jdk dist jdk-ios || { tail -60 jdk/build/.configure-support/config.log jdk/build/*/config.log 2>/dev/null; exit 1; }
           mkdir runtime
@@ -117,7 +126,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: runtime
-          key: java-ios-server-${{ env.JDK_COMMIT }}-${{ env.RECIPE_COMMIT }}-embedded
+          key: java-ios-server-${{ env.JDK_COMMIT }}-${{ env.RECIPE_COMMIT }}-embedded-pc
 
       - name: Compile the Java part
         run: |
@@ -142,6 +151,7 @@ jobs:
           grep -E '^(BIEN|FALLO|FIN|· )' out/server.log || true
           grep -q '^BIEN  Suwayomi encendido' out/server.log || { tail -40 out/server.log; exit 1; }
           grep -q '^BIEN  Guardar preferencias' out/server.log
+          grep -q '^BIEN  Cerrar y reabrir el puerto' out/server.log
 
       - name: Build HarborJava.framework
         run: |
