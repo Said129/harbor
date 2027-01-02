@@ -34,6 +34,46 @@ struct MangaExtension: Identifiable, Sendable {
     let obsolete: Bool
     let adult: Bool
 }
+/// What the Extensions list shows, by state, language and name.
+struct MangaExtensionFilter: Equatable, Sendable {
+    enum State: String, CaseIterable, Sendable { case all, installed, notInstalled, updates }
+    var state = State.all
+    /// A language without its region, such as "es". Empty shows every language.
+    var language = ""
+    var query = ""
+    var adult = false
+
+    static func base(_ code: String) -> String { code.split(separator: "-").first.map { $0.lowercased() } ?? "" }
+    static func languages(_ entries: [MangaExtension]) -> [String] {
+        Set(entries.map { base($0.language) }).subtracting([""]).sorted { name($0) < name($1) }
+    }
+    static func name(_ code: String) -> String {
+        if code == "all" { return "Multilingüe" }
+        let spanish = Locale(identifier: "es_ES")
+        guard let name = spanish.localizedString(forIdentifier: code), !name.isEmpty else { return code.uppercased() }
+        return name.prefix(1).uppercased() + name.dropFirst()
+    }
+    /// Updates first, then what is installed. A multilingual extension also shows under a chosen language, after its own.
+    func apply(_ entries: [MangaExtension]) -> [MangaExtension] {
+        func rank(_ entry: MangaExtension) -> Int {
+            (entry.update ? 0 : entry.installed ? 2 : 4) + (language.isEmpty || Self.base(entry.language) == language ? 0 : 1)
+        }
+        return entries.filter { entry in
+            guard adult || !entry.adult else { return false }
+            switch state {
+            case .all: break
+            case .installed: guard entry.installed else { return false }
+            case .notInstalled: guard !entry.installed else { return false }
+            case .updates: guard entry.update else { return false }
+            }
+            guard language.isEmpty || Self.base(entry.language) == language || Self.base(entry.language) == "all" else { return false }
+            return query.isEmpty || entry.name.localizedCaseInsensitiveContains(query)
+        }.sorted {
+            let left = rank($0), right = rank($1)
+            return left != right ? left < right : $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+        }
+    }
+}
 struct MangaChapter: Identifiable, Hashable, Sendable {
     let id: String
     let title: String

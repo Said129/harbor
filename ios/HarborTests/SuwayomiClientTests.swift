@@ -23,6 +23,20 @@ final class SuwayomiClientTests: XCTestCase {
         return SuwayomiClient(server: server, configuration: configuration)
     }
 
+    func testExtensionsAreFilteredByStateAndLanguage() {
+        func entry(_ id: String, _ language: String, installed: Bool = false, update: Bool = false, adult: Bool = false) -> MangaExtension {
+            MangaExtension(id: id, name: id, language: language, version: "1", installed: installed, update: update, obsolete: false, adult: adult)
+        }
+        let entries = [entry("a", "en"), entry("b", "es-419"), entry("c", "all"), entry("d", "es", installed: true), entry("e", "es", installed: true, update: true), entry("f", "es", adult: true)]
+        XCTAssertEqual(MangaExtensionFilter(language: "es").apply(entries).map(\.id), ["e", "d", "b", "c"])
+        XCTAssertEqual(MangaExtensionFilter(state: .installed).apply(entries).map(\.id), ["e", "d"])
+        XCTAssertEqual(MangaExtensionFilter(state: .notInstalled, language: "en").apply(entries).map(\.id), ["a", "c"])
+        XCTAssertEqual(MangaExtensionFilter(state: .updates, adult: true).apply(entries).map(\.id), ["e"])
+        XCTAssertEqual(MangaExtensionFilter(query: "F", adult: true).apply(entries).map(\.id), ["f"])
+        XCTAssertEqual(MangaExtensionFilter.languages(entries).sorted(), ["all", "en", "es"])
+        XCTAssertEqual(MangaExtensionFilter.name("es"), "Español")
+        XCTAssertEqual(MangaExtensionFilter.name("all"), "Multilingüe")
+    }
     func testAnAddressWithoutSchemeIsHTTP() throws {
         let server = try MangaServer.normalized("192.168.1.20:4567", username: "", password: "")
         XCTAssertEqual(server.base, "http://192.168.1.20:4567")

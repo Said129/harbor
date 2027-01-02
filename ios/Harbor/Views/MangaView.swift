@@ -632,15 +632,48 @@ private struct MangaExtensionsView: View {
     @State private var loading = false
     @State private var query = ""
     @State private var error: String?
+    @State private var state = MangaExtensionFilter.State.all
+    @AppStorage("manga.extensionLanguage") private var language = ""
+    private var shown: [MangaExtension] { MangaExtensionFilter(state: state, language: language, query: query, adult: adult).apply(entries) }
+    private var languages: [String] {
+        let found = MangaExtensionFilter.languages(entries.filter { adult || !$0.adult })
+        return language.isEmpty || found.contains(language) ? found : [language] + found
+    }
+    private var pending: [MangaExtension] { entries.filter { $0.update && (adult || !$0.adult) } }
+    private var filters: some View {
+        Section {
+            Picker("Mostrar", selection: $state) {
+                Text("Todas").tag(MangaExtensionFilter.State.all)
+                Text("Instaladas").tag(MangaExtensionFilter.State.installed)
+                Text("Sin instalar").tag(MangaExtensionFilter.State.notInstalled)
+                Text("Por actualizar").tag(MangaExtensionFilter.State.updates)
+            }.pickerStyle(.segmented)
+            Picker("Idioma", selection: $language) {
+                Text("Todos los idiomas").tag("")
+                ForEach(languages, id: \.self) { Text(MangaExtensionFilter.name($0)).tag($0) }
+            }
+            if !pending.isEmpty { Button("Actualizar todas (\(pending.count))") { updateAll() }.disabled(loading) }
+        } footer: {
+            if !entries.isEmpty { Text("\(shown.count) de \(entries.count) extensiones") }
+        }
+    }
+    private func detail(_ entry: MangaExtension) -> String {
+        var parts = [MangaExtensionFilter.name(entry.language), entry.version]
+        if entry.installed { parts.append("Instalada") }
+        if entry.adult { parts.append("+18") }
+        if entry.obsolete { parts.append("Obsoleta") }
+        return parts.joined(separator: " · ")
+    }
     var body: some View {
         NavigationStack {
             List {
                 MangaExtensionRepositoriesSection(client: client) { await load() }
                 if let error { Text(error).foregroundStyle(.orange) }
-                ForEach(entries.filter { (adult || !$0.adult) && (query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)) }) { entry in
+                filters
+                ForEach(shown) { entry in
                     VStack(alignment: .leading, spacing: 8) {
                         Text(entry.name).font(.headline)
-                        Text("\(entry.language.uppercased()) · \(entry.version)\(entry.obsolete ? " · Obsoleta" : "")").font(.caption).foregroundStyle(.secondary)
+                        Text(detail(entry)).font(.caption).foregroundStyle(.secondary)
                         HStack {
                             Button(entry.installed ? "Desinstalar" : "Instalar", role: entry.installed ? .destructive : nil) { change(entry, action: entry.installed ? "uninstall" : "install") }
                             if entry.update { Button("Actualizar") { change(entry, action: "update") } }
@@ -649,6 +682,7 @@ private struct MangaExtensionsView: View {
                 }
                 if loading { ProgressView() }
                 if entries.isEmpty && !loading { Text("No hay extensiones disponibles en este servidor.") }
+                else if shown.isEmpty && !loading { Text("Ninguna extensión coincide con los filtros.").foregroundStyle(.secondary) }
             }.navigationTitle("Extensiones Manga").searchable(text: $query).toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Listo") { dismiss() } } }.task { await load() }.refreshable { await load() }
         }
     }
@@ -659,5 +693,17 @@ private struct MangaExtensionsView: View {
     private func change(_ entry: MangaExtension, action: String) {
         loading = true; error = nil
         Task { do { try await client.changeExtension(entry, action: action); await load() } catch { self.error = safeMessage(error); loading = false } }
+    }
+    private func updateAll() {
+        let targets = pending
+        loading = true; error = nil
+        Task {
+            var failure: String?
+            for entry in targets {
+                do { try await client.changeExtension(entry, action: "update") } catch { failure = safeMessage(error) }
+            }
+            await load()
+            if let failure { error = failure }
+        }
     }
 }
