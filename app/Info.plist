@@ -8,8 +8,8 @@
     <key>CFBundleName</key><string>Prueba Java</string>
     <key>CFBundleDisplayName</key><string>Prueba Java</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>4.0</string>
-    <key>CFBundleVersion</key><string>5</string>
+    <key>CFBundleShortVersionString</key><string>4.1</string>
+    <key>CFBundleVersion</key><string>6</string>
     <key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
     <key>DTPlatformName</key><string>iphoneos</string>
     <key>LSRequiresIPhoneOS</key><true/>

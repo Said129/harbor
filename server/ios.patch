@@ -26,3 +26,31 @@ index 0204bd6..d29cb51 100644
  
      /** execute graphql query */
      fun execute(ctx: Context) {
+diff --git a/server/src/main/kotlin/suwayomi/tachidesk/server/JavalinSetup.kt b/server/src/main/kotlin/suwayomi/tachidesk/server/JavalinSetup.kt
+index 7e7740c..cb08206 100644
+--- a/server/src/main/kotlin/suwayomi/tachidesk/server/JavalinSetup.kt
++++ b/server/src/main/kotlin/suwayomi/tachidesk/server/JavalinSetup.kt
+@@ -68,6 +68,11 @@ object JavalinSetup {
+ 
+     fun <T> future(block: suspend CoroutineScope.() -> T): CompletableFuture<T> = scope.future(block = block)
+ 
++    /** Closes and opens the port again. iOS takes it away from a suspended app, and the app that holds the server asks. */
++    @JvmField
++    @Volatile
++    var reopen: Runnable? = null
++
+     fun javalinSetup() {
+         val app =
+             Javalin.start { config ->
+@@ -89,6 +94,11 @@ object JavalinSetup {
+                                 port = serverConfig.port.value
+                             }
+                         server.addConnector(connector)
++                        reopen =
++                            Runnable {
++                                connector.stop()
++                                connector.start()
++                            }
+ 
+                         serverConfig.subscribeTo(
+                             combine(

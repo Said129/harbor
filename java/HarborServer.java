@@ -1,6 +1,9 @@
 import java.io.IOException;
+import java.net.ConnectException;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.ServerSocket;
+import java.net.Socket;
 import java.nio.file.*;
 
 /**
@@ -44,5 +47,35 @@ public class HarborServer {
                 failure.printStackTrace();
             }
         }, "suwayomi", 4 * 1024 * 1024).start();
+        var watch = new Thread(HarborServer::keepOpen, "harbor-port");
+        watch.setDaemon(true);
+        watch.start();
+    }
+
+    /**
+     * iOS takes the listening socket away while the app is suspended (with the phone locked, say) and nothing tells
+     * the server. Once it has been reachable, a refused connection means just that: open the port again.
+     */
+    private static void keepOpen() {
+        boolean opened = false;
+        while (failure == null) {
+            try {
+                Thread.sleep(opened ? 1_000 : 2_000);
+                try (var socket = new Socket()) {
+                    socket.connect(new InetSocketAddress("127.0.0.1", PORT), 1_000);
+                    opened = true;
+                } catch (ConnectException refused) {
+                    if (!opened) continue;
+                    var reopen = (Runnable) Class.forName("suwayomi.tachidesk.server.JavalinSetup").getField("reopen").get(null);
+                    reopen.run();
+                    System.out.println("· iOS había cerrado el puerto: vuelto a abrir");
+                }
+            } catch (InterruptedException stop) {
+                return;
+            } catch (Exception error) {
+                // Not reachable yet, or not possible to reopen right now: look again.
+                error.printStackTrace();
+            }
+        }
     }
 }

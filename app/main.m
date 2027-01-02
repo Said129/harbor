@@ -44,6 +44,7 @@ static void *RunJava(void *unused) {
     UITextView *_text;
     UIButton *_server;
     NSString *_later;
+    BOOL _started;
     NSTimer *_timer;
 }
 
@@ -108,6 +109,7 @@ static void *RunJava(void *unused) {
 
 - (void)startServer {
     _server.enabled = NO;
+    _started = YES;
     UIApplication.sharedApplication.idleTimerDisabled = YES;
     pthread_attr_t attributes;
     pthread_attr_init(&attributes);
@@ -119,18 +121,32 @@ static void *RunJava(void *unused) {
     _timer = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *timer) { [weak show]; }];
 }
 
-// For after leaving the app or locking the phone: does the server still answer?
+// For after leaving the app or locking the phone: does the server still answer, and how soon?
 - (void)ask {
+    if (!_started) {
+        [self append:@"La app se había cerrado: el servidor se apagó con ella. Pulsa «Probar Suwayomi» y repite."];
+        return;
+    }
+    [self askSince:NSDate.date tries:20];
+}
+
+- (void)askSince:(NSDate *)begin tries:(int)tries {
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:@"http://127.0.0.1:4567/api/v1/settings/about"]];
-    request.timeoutInterval = 20;
+    request.timeoutInterval = 5;
+    request.cachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
     NSString *account = [[[@"harbor:" stringByAppendingString:Password] dataUsingEncoding:NSUTF8StringEncoding] base64EncodedStringWithOptions:0];
     [request setValue:[@"Basic " stringByAppendingString:account] forHTTPHeaderField:@"Authorization"];
-    NSDate *begin = NSDate.date;
     __weak typeof(self) weak = self;
     [[NSURLSession.sharedSession dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-        NSString *line = error ? [@"FALLO el servidor no contesta: " stringByAppendingString:error.localizedDescription]
-            : [NSString stringWithFormat:@"BIEN  contesta (%ld) en %.2f s", (long)((NSHTTPURLResponse *)response).statusCode, -begin.timeIntervalSinceNow];
-        dispatch_async(dispatch_get_main_queue(), ^{ [weak append:line]; });
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!error) {
+                [weak append:[NSString stringWithFormat:@"BIEN  contesta (%ld) en %.2f s", (long)((NSHTTPURLResponse *)response).statusCode, -begin.timeIntervalSinceNow]];
+            } else if (tries > 1) {
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{ [weak askSince:begin tries:tries - 1]; });
+            } else {
+                [weak append:[@"FALLO el servidor no contesta: " stringByAppendingString:error.localizedDescription]];
+            }
+        });
     }] resume];
 }
 
