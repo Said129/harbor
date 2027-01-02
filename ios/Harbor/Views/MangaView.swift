@@ -664,7 +664,7 @@ private struct MangaExtensionsView: View {
                 Text("Todas").tag(MangaExtensionFilter.State.all)
                 Text("Instaladas").tag(MangaExtensionFilter.State.installed)
                 Text("Sin instalar").tag(MangaExtensionFilter.State.notInstalled)
-                Text("Por actualizar").tag(MangaExtensionFilter.State.updates)
+                Text("Pendientes").tag(MangaExtensionFilter.State.updates)
             }.pickerStyle(.segmented)
             Picker("Idioma", selection: $language) {
                 Text("Todos los idiomas").tag("")

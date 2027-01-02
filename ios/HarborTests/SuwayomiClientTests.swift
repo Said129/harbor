@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Harbor
 
@@ -44,6 +45,23 @@ final class SuwayomiClientTests: XCTestCase {
         // The test app does not carry the server: nothing about it is offered or started.
         XCTAssertFalse(MangaLocalServer.available)
         XCTAssertFalse(MangaLocalServer.chosen)
+    }
+    /// The box to add a repository only appears once its list has been asked for, so the screen must ask by itself.
+    @MainActor
+    func testTheRepositorySectionAsksForItsListOnItsOwn() async throws {
+        let asked = expectation(description: "the repositories were asked for")
+        asked.assertForOverFulfill = false
+        let client = make(try server()) { call in
+            guard call.body.contains("extensionStores") else { return (200, Self.sources) }
+            asked.fulfill()
+            return (200, #"{"data":{"extensionStores":{"nodes":[]}}}"#)
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.windows.first { $0.isKeyWindow }, window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: List { MangaExtensionRepositoriesSection(client: client) {} })
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil; previous?.makeKeyAndVisible() }
+        await fulfillment(of: [asked], timeout: 10)
     }
     func testAnAddressWithoutSchemeIsHTTP() throws {
         let server = try MangaServer.normalized("192.168.1.20:4567", username: "", password: "")

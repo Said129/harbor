@@ -4085,3 +4085,14 @@
 "Pass the film through this phone" = "Pass the film through this phone";
 "The film goes through this phone. Leave it on this Wi-Fi with Harbor open, and press Stop when you finish." = "The film goes through this phone. Leave it on this Wi-Fi with Harbor open, and press Stop when you finish.";
 "Harbor cannot sign in this way. Set the server's authentication to Basic Auth or UI Login." = "Harbor cannot sign in this way. Set the server's authentication to Basic Auth or UI Login.";
+"Instaladas" = "Installed";
+"Sin instalar" = "Not installed";
+"Pendientes" = "Updates";
+"Actualizar todas (%lld)" = "Update all (%lld)";
+"%lld de %lld extensiones" = "%lld of %lld extensions";
+"Ninguna extensión coincide con los filtros." = "No extension matches the filters.";
+"Usar el servidor de Harbor" = "Use Harbor's server";
+"Encendiendo…" = "Starting…";
+"En uso" = "In use";
+"Sin ordenador" = "Without a computer";
+"Suwayomi funciona dentro de Harbor. Tarda unos segundos en encenderse y usa memoria mientras Harbor está abierto. Añade tus repositorios en Extensiones." = "Suwayomi runs inside Harbor. It takes a few seconds to start and uses memory while Harbor is open. Add your repositories in Extensions.";

@@ -10,6 +10,7 @@ struct MangaExtensionRepositoriesSection: View {
     @State private var busy = false
     @State private var refreshPending = false
     @State private var error: String?
+    @State private var loaded = false
 
     private static let suggestions = [
         (name: "Keiyoushi", description: "The largest community catalog", url: "https://github.com/keiyoushi/extensions"),
@@ -18,6 +19,8 @@ struct MangaExtensionRepositoriesSection: View {
 
     var body: some View {
         Group {
+            // The list is asked for by a view that is there from the start: a task on an empty Group never runs.
+            if !loaded { ProgressView().task { await load() } }
             if let repositories {
                 Section(DesktopInterfaceText.value("Extension repositories")) {
                     ForEach(repositories) { repository in
@@ -62,7 +65,7 @@ struct MangaExtensionRepositoriesSection: View {
                     Button(DesktopInterfaceText.value("Retry")) { perform { await load() } }.disabled(busy)
                 }
             }
-        }.task { await load() }
+        }
     }
 
     private func load() async {
@@ -70,9 +73,11 @@ struct MangaExtensionRepositoriesSection: View {
             let entries = try await client.extensionRepositories()
             try Task.checkCancellation()
             repositories = entries
+            loaded = true
         } catch is CancellationError {
         } catch {
             self.error = safeMessage(error)
+            loaded = true
         }
     }
 

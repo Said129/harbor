@@ -49,6 +49,11 @@ jobs:
       HARBOR_MUSIC_RUNTIME_CANDIDATE: ${{ inputs.runtime_candidate }}
     steps:
       - uses: actions/checkout@v4
+      - name: Fetch the Manga server
+        if: ${{ inputs.package }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ios/add-manga-server.sh
       - name: Parse changed native code
         run: python3 scripts/ios/parse-swift.py
       - name: Prepare the isolated simulator audio output
