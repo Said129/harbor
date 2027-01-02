@@ -1,0 +1,105 @@
+name: Java probe for iPhone
+
+on:
+  push:
+    branches: [probe/java-ios]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: java-probe
+  cancel-in-progress: true
+
+env:
+  # OpenJDK 27's release and the recipe that builds it for iOS (interpreter only), both pinned.
+  JDK_REPOSITORY: https://github.com/openjdk/jdk27u.git
+  JDK_COMMIT: 815ff4dc327fe17f2433c7d115a5a503af10f3c4
+  RECIPE_COMMIT: 3419b7a39841edbccdf58ba0a301340d76e73f6d
+
+jobs:
+  ipa:
+    runs-on: macos-15
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore the Java runtime
+        id: runtime
+        uses: actions/cache/restore@v4
+        with:
+          path: runtime
+          key: java-ios-${{ env.JDK_COMMIT }}-${{ env.RECIPE_COMMIT }}
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '27'
+
+      - name: Build the Java runtime for iPhone
+        if: steps.runtime.outputs.cache-hit != 'true'
+        run: |
+          brew install autoconf
+          git init -q recipe
+          git -C recipe fetch -q --depth 1 https://github.com/NucleusFramework/openjdk-mobile.git "$RECIPE_COMMIT"
+          git -C recipe checkout -q FETCH_HEAD
+          git init -q jdk
+          git -C jdk fetch -q --depth 1 "$JDK_REPOSITORY" "$JDK_COMMIT"
+          git -C jdk checkout -q FETCH_HEAD
+          BOOT_JDK="$JAVA_HOME" recipe/build.sh ios-device jdk dist jdk-ios
+          mkdir runtime
+          tar -xzf dist/jdk-ios.tar.gz -C runtime
+
+      - name: Keep the Java runtime for the next build
+        if: steps.runtime.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: runtime
+          key: java-ios-${{ env.JDK_COMMIT }}-${{ env.RECIPE_COMMIT }}
+
+      - name: Compile the test program
+        run: |
+          mkdir -p out/probe out/plugin
+          javac --release 21 -d out/probe java/Probe.java
+          javac --release 21 -d out/plugin java/Plugin.java
+          jar --create --file out/probe.jar --main-class Probe -C out/probe .
+          jar --create --file out/plugin.jar -C out/plugin .
+          # The same program runs here first, so a mistake in it is not blamed on the phone.
+          mkdir -p out/work
+          java -cp out/probe.jar Probe "$PWD/out" "$PWD/out/work" | tee out/mac.txt
+          ! grep -q '^FALLO' out/mac.txt
+
+      - name: Build the app
+        run: |
+          app=build/Payload/PruebaJava.app
+          mkdir -p "$app"
+          load=()
+          for lib in jvm java nio net zip jimage verify extnet fallbackLinker syslookup; do
+            load+=("-Wl,-force_load,runtime/static/lib$lib.a")
+          done
+          xcrun --sdk iphoneos clang -target arm64-apple-ios17.0 -fobjc-arc -O2 -Iruntime/include app/main.m \
+            "${load[@]}" runtime/static/libffi.a -Wl,-export_dynamic -lz -lc++ \
+            -framework UIKit -framework Foundation -framework CoreFoundation -framework Security -framework SystemConfiguration \
+            -o "$app/PruebaJava"
+          cp app/Info.plist "$app/"
+          plutil -convert binary1 "$app/Info.plist"
+          # java.home is <app>/lib. An iOS app cannot start other programs, and loose ones break signing.
+          cp -RL runtime/lib "$app/lib"
+          find "$app/lib" -type f | while read -r file; do
+            if file -b "$file" | grep -q Mach-O; then echo "Left out: $file"; rm "$file"; fi
+          done
+          cp out/probe.jar out/plugin.jar "$app/"
+          chmod -R u+w "$app"
+          (cd build && zip -qry ../PruebaJava-unsigned.ipa Payload)
+          ls -l PruebaJava-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: java-probe-ipa
+          path: |
+            PruebaJava-unsigned.ipa
+            out/probe.jar
+            out/plugin.jar
+            out/mac.txt
+          retention-days: 30
