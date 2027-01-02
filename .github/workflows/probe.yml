@@ -49,7 +49,16 @@ jobs:
           git init -q jdk
           git -C jdk fetch -q --depth 1 "$JDK_REPOSITORY" "$JDK_COMMIT"
           git -C jdk checkout -q FETCH_HEAD
-          BOOT_JDK="$JAVA_HOME" recipe/build.sh ios-device jdk dist jdk-ios
+          # On an Intel host configure would preprocess the iPhone's headers for Intel: tell it the phone's processor.
+          python3 - <<'PY'
+          import pathlib
+          script = pathlib.Path("recipe/build.sh")
+          text = script.read_text()
+          line = "--openjdk-target=aarch64-macos-ios \\\n"
+          assert text.count(line) == 1
+          script.write_text(text.replace(line, '--openjdk-target=aarch64-macos-ios CPP="/usr/bin/clang -E -arch arm64" CXXCPP="/usr/bin/clang++ -E -arch arm64" \\\n'))
+          PY
+          BOOT_JDK="$JAVA_HOME" recipe/build.sh ios-device jdk dist jdk-ios || { tail -60 jdk/build/.configure-support/config.log jdk/build/*/config.log 2>/dev/null; exit 1; }
           mkdir runtime
           tar -xzf dist/jdk-ios.tar.gz -C runtime
 
