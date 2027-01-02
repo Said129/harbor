@@ -35,6 +35,7 @@ on:
         default: macos-15-intel
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: ios-focused-${{ github.ref }}
   cancel-in-progress: false
@@ -185,10 +186,13 @@ jobs:
           if-no-files-found: error
       - name: Package the requested interim IPA
         if: ${{ inputs.package }}
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
           xcodebuild -project ios/Harbor.xcodeproj -scheme Harbor -configuration Release -destination 'generic/platform=iOS' -derivedDataPath ios/build/DeviceDerivedData -clonedSourcePackagesDirPath ios/build/SourcePackages CODE_SIGNING_ALLOWED=NO build 2>&1 | tee ios/build/logs/device.log
+          bash scripts/ios/add-manga-server.sh ios/build/DeviceDerivedData/Build/Products/Release-iphoneos/Harbor.app
           python3 scripts/ios/package-ipa.py --app ios/build/DeviceDerivedData/Build/Products/Release-iphoneos/Harbor.app --output ios/build/Harbor-unsigned.ipa --commit "$GITHUB_SHA"
       - uses: actions/upload-artifact@v4
         if: ${{ inputs.package }}

@@ -176,6 +176,10 @@ jobs:
     uses: ./.github/workflows/ios-music-runtime.yml
   focused:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.validation_scope == 'focused' }}
+    # Packaging downloads the Manga server from another run.
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/ios-focused.yml
     with:
       selection: ${{ inputs.native_test_selection }}
@@ -1264,15 +1268,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          # HarborJava.framework (OpenJDK and Suwayomi for iOS), as built on the probe/java-ios branch: its run and checksum.
-          # The app loads it when it is there; simulator builds do not carry it. GitHub keeps the file for 90 days.
-          HARBOR_JAVA_RUN: "53340013848"
-          HARBOR_JAVA_SHA256: "9093236666c8ecd5a44647d883115370b8e3f736e73bc2ddc3ba85e3070607ac"
-        run: |
-          set -euo pipefail
-          gh run download "$HARBOR_JAVA_RUN" --repo "$GITHUB_REPOSITORY" --name harbor-java --dir ios/build/java
-          echo "$HARBOR_JAVA_SHA256  ios/build/java/HarborJava.framework.zip" | shasum -a 256 -c -
-          unzip -q ios/build/java/HarborJava.framework.zip -d ios/build/DeviceData/Build/Products/Release-iphoneos/Harbor.app/Frameworks
+        run: bash scripts/ios/add-manga-server.sh ios/build/DeviceData/Build/Products/Release-iphoneos/Harbor.app
       - name: Package and verify unsigned iPhone IPA
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.validation_only == false && inputs.validation_scope != 'stable-tablet-rotation' }}
         shell: bash
