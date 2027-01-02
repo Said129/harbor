@@ -3,6 +3,7 @@
 #import <UIKit/UIKit.h>
 #include <fcntl.h>
 #include <jni.h>
+#include <mach/mach.h>
 #include <pthread.h>
 #include <unistd.h>
 
@@ -11,24 +12,36 @@ static NSString *Documents(void) {
 }
 static NSString *LogPath(void) { return [Documents() stringByAppendingPathComponent:@"prueba-java.txt"]; }
 
-static void *RunJava(void *unused) {
+// The memory iOS counts against the app.
+static jlong Footprint(JNIEnv *env, jclass cls) {
+    task_vm_info_data_t info;
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    return task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&info, &count) == KERN_SUCCESS ? (jlong)info.phys_footprint : 0;
+}
+
+// "Probe" tries Java itself; "Launch" starts the Suwayomi server. One of them per launch of the app.
+static void *RunJava(void *name) {
     @autoreleasepool {
         int file = open(LogPath().fileSystemRepresentation, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND, 0644);
         dup2(file, STDOUT_FILENO);
         dup2(file, STDERR_FILENO);
         setvbuf(stdout, NULL, _IONBF, 0);
 
+        // The server writes some files next to wherever it is: the app's own folder is the only writable place.
+        chdir(Documents().fileSystemRepresentation);
         NSString *bundle = NSBundle.mainBundle.bundlePath;
         NSArray<NSString *> *flags = @[
-            [@"-Djava.class.path=" stringByAppendingString:[bundle stringByAppendingPathComponent:@"probe.jar"]],
+            [NSString stringWithFormat:@"-Djava.class.path=%@/probe.jar:%@/Suwayomi-Server.jar", bundle, bundle],
+            @"-Dstdout.encoding=UTF-8", @"-Dstderr.encoding=UTF-8",
+            @"--enable-native-access=ALL-UNNAMED", @"--sun-misc-unsafe-memory-access=allow",
             [@"-Djava.io.tmpdir=" stringByAppendingString:NSTemporaryDirectory()],
             [@"-Duser.home=" stringByAppendingString:Documents()],
             @"-Djava.awt.headless=true",
             @"-Xms16m", @"-Xmx384m", @"-Xss2m",
-            @"-XX:CompressedClassSpaceSize=64m", @"-XX:ReservedCodeCacheSize=32m",
+            @"-XX:CompressedClassSpaceSize=128m", @"-XX:ReservedCodeCacheSize=32m",
             @"-XX:+UseSerialGC", @"-XX:-UsePerfData",
         ];
-        JavaVMOption options[16];
+        JavaVMOption options[24];
         for (NSUInteger i = 0; i < flags.count; i++) options[i] = (JavaVMOption){ strdup(flags[i].UTF8String), NULL };
         JavaVMInitArgs args = { JNI_VERSION_21, (jint)flags.count, options, JNI_TRUE };
 
@@ -43,7 +56,11 @@ static void *RunJava(void *unused) {
         }
         printf("BIEN  Java arrancado: %.2f s\n", -start.timeIntervalSinceNow);
 
-        jclass probe = (*env)->FindClass(env, "Probe");
+        jclass probe = (*env)->FindClass(env, (const char *)name);
+        if (probe && strcmp((const char *)name, "Launch") == 0) {
+            JNINativeMethod footprint = { "footprint", "()J", (void *)Footprint };
+            (*env)->RegisterNatives(env, probe, &footprint, 1);
+        }
         jmethodID run = probe ? (*env)->GetStaticMethodID(env, probe, "run", "(Ljava/lang/String;Ljava/lang/String;)V") : NULL;
         if (run) {
             (*env)->CallStaticVoidMethod(env, probe, run,
@@ -62,6 +79,7 @@ static void *RunJava(void *unused) {
 @implementation ProbeController {
     UITextView *_text;
     UIButton *_start;
+    UIButton *_server;
     NSTimer *_timer;
 }
 
@@ -79,8 +97,9 @@ static void *RunJava(void *unused) {
     _text = [UITextView new];
     _text.editable = NO;
     _text.font = [UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightRegular];
-    _start = [self button:@"Probar Java" action:@selector(start)];
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[_start, [self button:@"Copiar resultado" action:@selector(copyResult)], _text]];
+    _start = [self button:@"Probar Java" action:@selector(startJava)];
+    _server = [self button:@"Probar Suwayomi" action:@selector(startServer)];
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[_server, _start, [self button:@"Copiar resultado" action:@selector(copyResult)], _text]];
     stack.axis = UILayoutConstraintAxisVertical;
     stack.spacing = 12;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
@@ -95,20 +114,46 @@ static void *RunJava(void *unused) {
     [self show];
 }
 
-- (void)show {
-    NSString *log = [NSString stringWithContentsOfFile:LogPath() encoding:NSUTF8StringEncoding error:nil];
-    _text.text = log.length ? log : @"Pulsa «Probar Java». Deja la app abierta hasta que salga FIN.";
+// The result lines and what looks like an error; until it finishes, also the last thing the server said.
+- (NSString *)report:(NSString *)log {
+    NSMutableArray<NSString *> *result = [NSMutableArray array], *errors = [NSMutableArray array], *tail = [NSMutableArray array];
+    BOOL finished = NO;
+    for (NSString *line in [log componentsSeparatedByString:@"\n"]) {
+        if (line.length == 0) continue;
+        NSString *shorter = line.length > 220 ? [line substringToIndex:220] : line;
+        [tail addObject:shorter];
+        if (tail.count > 15) [tail removeObjectAtIndex:0];
+        if ([line hasPrefix:@"BIEN"] || [line hasPrefix:@"FALLO"] || [line hasPrefix:@"FIN"] || [line hasPrefix:@"· "] || [line hasPrefix:@"Java "] || [line hasPrefix:@"Arrancando"]) {
+            [result addObject:line];
+            if ([line hasPrefix:@"FIN"]) finished = YES;
+        } else if ([line containsString:@"ERROR"] || [line containsString:@"Exception"] || [line containsString:@"Caused by"] || [line containsString:@"Error:"]) {
+            if (errors.count < 25) [errors addObject:shorter];
+        }
+    }
+    NSMutableString *report = [[result componentsJoinedByString:@"\n"] mutableCopy];
+    if (errors.count) [report appendFormat:@"\n\n--- errores ---\n%@", [errors componentsJoinedByString:@"\n"]];
+    if (!finished) [report appendFormat:@"\n\n--- últimas líneas ---\n%@", [tail componentsJoinedByString:@"\n"]];
+    return report;
 }
 
-- (void)start {
+- (void)show {
+    NSData *data = [NSData dataWithContentsOfFile:LogPath()];
+    NSString *log = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] ?: [[NSString alloc] initWithData:data encoding:NSISOLatin1StringEncoding] : nil;
+    _text.text = log.length ? [self report:log] : @"Pulsa «Probar Suwayomi». Deja la app abierta y en pantalla hasta que salga FIN.";
+}
+
+- (void)startJava { [self start:"Probe"]; }
+- (void)startServer { [self start:"Launch"]; }
+
+- (void)start:(const char *)name {
     _start.enabled = NO;
-    [_start setTitle:@"Para repetir, cierra la app" forState:UIControlStateDisabled];
+    _server.enabled = NO;
     UIApplication.sharedApplication.idleTimerDisabled = YES;
     pthread_attr_t attributes;
     pthread_attr_init(&attributes);
     pthread_attr_setstacksize(&attributes, 8 * 1024 * 1024);
     pthread_t thread;
-    pthread_create(&thread, &attributes, RunJava, NULL);
+    pthread_create(&thread, &attributes, RunJava, (void *)name);
     pthread_attr_destroy(&attributes);
     __weak typeof(self) weak = self;
     _timer = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *timer) { [weak show]; }];

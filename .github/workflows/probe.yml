@@ -17,6 +17,10 @@ env:
   JDK_REPOSITORY: https://github.com/openjdk/jdk27u.git
   JDK_COMMIT: 815ff4dc327fe17f2433c7d115a5a503af10f3c4
   RECIPE_COMMIT: 3419b7a39841edbccdf58ba0a301340d76e73f6d
+  # What the server was seen to load on a computer, and what those need.
+  MODULES: java.base java.logging java.management jdk.unsupported java.sql java.naming java.xml java.prefs java.desktop jdk.management jdk.zipfs jdk.net java.xml.crypto java.security.sasl java.security.jgss java.transaction.xa java.datatransfer java.compiler java.scripting java.net.http
+  SERVER_JAR: https://github.com/Suwayomi/Suwayomi-Server/releases/download/v2.4.2373/Suwayomi-Server-v2.4.2373.jar
+  SERVER_SHA256: dd05d523cc785b7acf90c9feac0bc84c53d5fb3af5ab2a33653646e2076e5217
 
 jobs:
   ipa:
@@ -31,7 +35,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: runtime
-          key: java-ios-${{ env.JDK_COMMIT }}-${{ env.RECIPE_COMMIT }}
+          key: java-ios-server-${{ env.JDK_COMMIT }}-${{ env.RECIPE_COMMIT }}
 
       - uses: actions/setup-java@v4
         with:
@@ -51,12 +55,20 @@ jobs:
           git -C jdk checkout -q FETCH_HEAD
           # On an Intel host configure would preprocess the iPhone's headers for Intel: tell it the phone's processor.
           python3 - <<'PY'
-          import pathlib
+          import os, pathlib
           script = pathlib.Path("recipe/build.sh")
           text = script.read_text()
           line = "--openjdk-target=aarch64-macos-ios \\\n"
           assert text.count(line) == 1
           script.write_text(text.replace(line, '--openjdk-target=aarch64-macos-ios CPP="/usr/bin/clang -E -arch arm64" CXXCPP="/usr/bin/clang++ -E -arch arm64" \\\n'))
+          # The recipe builds a minimal Java: add the modules' classes and the three native libraries they bring.
+          text = script.read_text()
+          extra = " ".join(m + "-java" for m in os.environ["MODULES"].split() if m != "java.base")
+          for old, new in (('EXTRA_TARGETS="jdk.unsupported-java ', 'EXTRA_TARGETS="' + extra + ' '),
+                           ("fallbackLinker syslookup; do", "fallbackLinker syslookup management management_ext prefs; do")):
+              assert text.count(old) == 1, old
+              text = text.replace(old, new)
+          script.write_text(text)
           PY
           BOOT_JDK="$JAVA_HOME" recipe/build.sh ios-device jdk dist jdk-ios || { tail -60 jdk/build/.configure-support/config.log jdk/build/*/config.log 2>/dev/null; exit 1; }
           mkdir runtime
@@ -67,12 +79,12 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: runtime
-          key: java-ios-${{ env.JDK_COMMIT }}-${{ env.RECIPE_COMMIT }}
+          key: java-ios-server-${{ env.JDK_COMMIT }}-${{ env.RECIPE_COMMIT }}
 
       - name: Compile the test program
         run: |
           mkdir -p out/probe out/plugin
-          javac --release 21 -d out/probe java/Probe.java
+          javac --release 21 -d out/probe java/Probe.java java/Launch.java
           javac --release 21 -d out/plugin java/Plugin.java
           jar --create --file out/probe.jar --main-class Probe -C out/probe .
           jar --create --file out/plugin.jar -C out/plugin .
@@ -81,12 +93,24 @@ jobs:
           java -cp out/probe.jar Probe "$PWD/out" "$PWD/out/work" | tee out/mac.txt
           ! grep -q '^FALLO' out/mac.txt
 
+      - name: Get the Suwayomi server
+        run: |
+          curl -sSfL -o Suwayomi-Server.jar "$SERVER_JAR"
+          echo "$SERVER_SHA256  Suwayomi-Server.jar" | shasum -a 256 -c -
+
+      - name: Start it here first
+        run: |
+          # The same launcher, on this computer's Java. Only a server that does not start stops the build.
+          java -Xmx384m -cp out/probe.jar:Suwayomi-Server.jar Launch "$PWD/out" "$PWD/out/server" > out/server.log 2>&1 || true
+          grep -E '^(BIEN|FALLO|FIN|· )' out/server.log || true
+          grep -q '^BIEN  Suwayomi encendido' out/server.log || { tail -40 out/server.log; exit 1; }
+
       - name: Build the app
         run: |
           app=build/Payload/PruebaJava.app
           mkdir -p "$app"
           load=()
-          for lib in jvm java nio net zip jimage verify extnet fallbackLinker syslookup; do
+          for lib in jvm java nio net zip jimage verify extnet fallbackLinker syslookup management management_ext prefs; do
             load+=("-Wl,-force_load,runtime/static/lib$lib.a")
           done
           xcrun --sdk iphoneos clang -target arm64-apple-ios17.0 -fobjc-arc -O2 -Iruntime/include app/main.m \
@@ -100,7 +124,7 @@ jobs:
           find "$app/lib" -type f | while read -r file; do
             if file -b "$file" | grep -q Mach-O; then echo "Left out: $file"; rm "$file"; fi
           done
-          cp out/probe.jar out/plugin.jar "$app/"
+          cp out/probe.jar out/plugin.jar Suwayomi-Server.jar "$app/"
           chmod -R u+w "$app"
           (cd build && zip -qry ../PruebaJava-unsigned.ipa Payload)
           ls -l PruebaJava-unsigned.ipa
@@ -113,4 +137,5 @@ jobs:
             out/probe.jar
             out/plugin.jar
             out/mac.txt
+            out/server.log
           retention-days: 30
