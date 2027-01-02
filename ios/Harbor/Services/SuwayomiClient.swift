@@ -398,10 +398,11 @@ actor SuwayomiClient {
         guard let issued = reply?["data"]["login"]["accessToken"].string, !issued.isEmpty else { throw HarborError(code: "manga-authorization") }
         token = issued
     }
-    /// GraphQL turns a request down inside a successful reply. Such a reply is short.
+    /// GraphQL turns a request down inside a successful reply. Such a reply is short, and the server adds its stack trace
+    /// under the first line of the message.
     nonisolated private static func refused(_ data: Data) -> Bool {
-        guard data.count < 16_384, let reply = try? JSONDecoder().decode(JSONValue.self, from: data) else { return false }
-        return reply["errors"].array.contains { $0["message"].string?.hasSuffix("Unauthorized") == true }
+        guard data.count < 64 * 1024, let reply = try? JSONDecoder().decode(JSONValue.self, from: data) else { return false }
+        return reply["errors"].array.contains { $0["message"].string?.prefix { !$0.isNewline }.hasSuffix("Unauthorized") == true }
     }
     private func receive(_ request: URLRequest, limit: Int) async throws -> Data {
         do {

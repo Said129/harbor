@@ -4,7 +4,7 @@ import XCTest
 /// What the app sends to a Suwayomi server, against a stand-in that answers as the server does. No network.
 final class SuwayomiClientTests: XCTestCase {
     private static let sources = #"{"data":{"sources":{"nodes":[{"id":"7","name":"Source","lang":"es","supportsLatest":true,"isNsfw":false}]}}}"#
-    private static let refused = #"{"errors":[{"message":"Exception while fetching data (/sources) : Unauthorized"}],"data":null}"#
+    private static let refused = #"{"errors":[{"message":"Exception while fetching data (/sources) : Unauthorized\n\nsuwayomi.tachidesk.server.user.UnauthorizedException: Unauthorized\n\tat suwayomi.tachidesk.server.user.UserTypeKt.requireUser(UserType.kt:23)\n"}],"data":null}"#
 
     override func tearDown() {
         SuwayomiStub.handler = nil
